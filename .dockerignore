@@ -1,0 +1,16 @@
+node_modules
+.next
+.git
+.gitignore
+.env
+.env.*
+*.md
+AGENTS.md
+Dockerfile
+.dockerignore
+compose.yaml
+npm-debug.log*
+.DS_Store
+coverage
+exports
+*.tsbuildinfo

@@ -1,0 +1,8 @@
+services:
+  app:
+    build: .
+    ports:
+      - "127.0.0.1:43147:3000"
+    environment:
+      CLOUD_AGENTS_API_KEY: ${CLOUD_AGENTS_API_KEY:-}
+    restart: unless-stopped

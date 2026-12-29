@@ -103,6 +103,31 @@ The key never leaves the server. Someone using the app with a configured key can
 
 Requests that change something and arrive from another site are rejected.
 
+## Docker
+
+The image runs the production server. It listens on port 3000 inside the container. Compose publishes it only on `127.0.0.1:43147`.
+
+```bash
+docker compose up --build
+```
+
+Open `http://127.0.0.1:43147`. Without a key, the container serves sample chats.
+
+To export a real account, pass the key when the container starts. Do not put it in the image or in a committed file.
+
+```bash
+CLOUD_AGENTS_API_KEY=your_key docker compose up --build
+```
+
+Or without Compose:
+
+```bash
+docker build -t chat-export .
+docker run --rm -p 127.0.0.1:43147:3000 -e CLOUD_AGENTS_API_KEY chat-export
+```
+
+A container started this way has no sign-in check: `CURSOR_APP_ID` is unset, so the app treats the caller as the local development viewer. Anyone who can open the port can use the key. Keep the published port on `127.0.0.1`, as Compose does, unless something in front of the container already restricts who can reach it.
+
 ## Local development
 
 ```bash
