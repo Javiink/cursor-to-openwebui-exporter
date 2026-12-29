@@ -38,7 +38,8 @@ La importación de OpenWebUI no crea carpetas. Para tener cada Project en la suy
 ## Cómo se convierten los chats
 
 - Cursor devuelve cada aviso de progreso como un mensaje suelto. En OpenWebUI, los mensajes seguidos del agente se unen en una sola respuesta. El original queda en `cursor-original/`.
-- La conversación de Cursor no trae fechas. Se toman de los runs cuando se puede saber a cuál corresponde cada mensaje. Si no, los mensajes conservan el orden con fechas aproximadas.
+- Cursor guarda como mensajes tuyos los avisos automáticos, por ejemplo los que mandan los agentes de un Project a su coordinador. En OpenWebUI aparecen plegados al principio de la respuesta del agente, no como mensajes tuyos.
+- La mayoría de los mensajes de Cursor no trae fecha. Se toma de los runs cuando se puede saber a cuál corresponde cada mensaje. Si no, los mensajes conservan el orden con fechas aproximadas.
 - El modelo aparece como `Cursor Cloud Agent`, porque la API no dice cuál se usó.
 - La URL, los repositorios, las ramas y el uso de tokens van en `meta.cursor`. Las etiquetas son `cursor`, el nombre del Project y `cursor_incompleto` si falta la conversación.
 

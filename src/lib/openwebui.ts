@@ -1,3 +1,4 @@
+import { parseUserMessage } from "@/lib/message-parts";
 import type {
   ConversationMessage,
   CursorRun,
@@ -10,7 +11,7 @@ const MODEL_ID = "cursor-cloud-agent";
 const MODEL_NAME = "Cursor Cloud Agent";
 
 type Block = { role: "user" | "assistant"; texts: string[] };
-type Turn = { blocks: Block[]; run: CursorRun | null };
+type Turn = { blocks: Block[]; sentAt: number | null; run: CursorRun | null };
 
 export function unixSeconds(iso: string | null | undefined): number | null {
   const ms = Date.parse(iso ?? "");
@@ -29,9 +30,16 @@ function tag(value: string): string {
     .replace(/^_+|_+$/g, "");
 }
 
+function addBlock(turn: Turn, role: Block["role"], text: string) {
+  const last = turn.blocks.at(-1);
+  if (role === "assistant" && last?.role === "assistant") last.texts.push(text);
+  else turn.blocks.push({ role, texts: [text] });
+}
+
 /**
- * OpenWebUI expects one reply per prompt, while Cursor returns each progress
- * note as its own message. Consecutive assistant messages become one reply.
+ * A turn starts at each `user_message`. Cursor returns every progress note as
+ * its own message, so the assistant messages of a turn become one reply. A turn
+ * started by an automatic notice has no prompt: the notice opens the reply.
  */
 function toTurns(messages: ConversationMessage[]): Turn[] {
   const turns: Turn[] = [];
@@ -39,22 +47,22 @@ function toTurns(messages: ConversationMessage[]): Turn[] {
     const text = storable(message.text ?? "");
     if (!text.trim()) continue;
     if (message.type === "user_message") {
-      turns.push({ blocks: [{ role: "user", texts: [text] }], run: null });
-      continue;
+      const { sentAt, parts } = parseUserMessage(text);
+      if (parts.length === 0) continue;
+      const turn: Turn = { blocks: [], sentAt, run: null };
+      for (const part of parts) addBlock(turn, part.kind === "user" ? "user" : "assistant", part.text);
+      turns.push(turn);
+    } else if (message.type === "assistant_message") {
+      if (turns.length === 0) turns.push({ blocks: [], sentAt: null, run: null });
+      addBlock(turns[turns.length - 1], "assistant", text);
     }
-    if (message.type !== "assistant_message") continue;
-    if (turns.length === 0) turns.push({ blocks: [], run: null });
-    const { blocks } = turns[turns.length - 1];
-    const last = blocks[blocks.length - 1];
-    if (last?.role === "assistant") last.texts.push(text);
-    else blocks.push({ role: "assistant", texts: [text] });
   }
   return turns;
 }
 
 /**
- * Conversation messages carry no dates; runs do. When there is a run per
- * prompt they pair up in order. Otherwise a run is matched by its final reply.
+ * Most conversation messages carry no date; runs do. When there is a run per
+ * turn they pair up in order. Otherwise a run is matched by its final reply.
  */
 function matchRuns(turns: Turn[], runs: CursorRun[]) {
   const ordered = [...runs].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
@@ -81,7 +89,7 @@ function turnsFromRuns(runs: CursorRun[]): Turn[] {
   return [...runs]
     .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
     .filter((run) => run.result?.trim())
-    .map((run) => ({ blocks: [{ role: "assistant", texts: [storable(run.result!)] }], run }));
+    .map((run) => ({ blocks: [{ role: "assistant", texts: [storable(run.result!)] }], sentAt: null, run }));
 }
 
 function runEnd(run: CursorRun): number | null {
@@ -132,7 +140,12 @@ export function toOpenWebUI(options: {
 
   for (const turn of turns) {
     for (const block of turn.blocks) {
-      const time = turn.run && (block.role === "user" ? unixSeconds(turn.run.createdAt) : runEnd(turn.run));
+      const time =
+        block.role === "user"
+          ? (turn.sentAt ?? unixSeconds(turn.run?.createdAt))
+          : turn.run
+            ? runEnd(turn.run)
+            : turn.sentAt;
       append(block.role, block.texts.join("\n\n"), time);
     }
   }
@@ -158,6 +171,6 @@ export function toOpenWebUI(options: {
       created_at: createdAt,
       updated_at: unixSeconds(item.updatedAt) ?? createdAt,
     },
-    dates: { exactTurns: turns.filter((turn) => turn.run).length, totalTurns: turns.length },
+    dates: { exactTurns: turns.filter((turn) => turn.run || turn.sentAt).length, totalTurns: turns.length },
   };
 }
