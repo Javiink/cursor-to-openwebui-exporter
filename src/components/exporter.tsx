@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { RateLimitNotice } from "@/components/rate-limit-notice";
+import { UsageGuide } from "@/components/usage-guide";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -216,6 +217,8 @@ export function Exporter() {
         </p>
       </header>
 
+      <UsageGuide />
+
       {session?.mode === "sample" ? (
         <Alert>
           <AlertTitle>Chats de ejemplo</AlertTitle>
@@ -376,7 +379,7 @@ export function Exporter() {
                 <Label htmlFor="with-files" className="flex-col items-start gap-1">
                   Descargar también los artefactos
                   <span className="font-normal text-muted-foreground">
-                    Capturas, vídeos y otros archivos de cada chat. El ZIP puede ocupar mucho.
+                    {"Capturas, vídeos y otros archivos de cada chat, dentro del ZIP. No entran en el chat que importas en OpenWebUI. El ZIP puede ocupar mucho."}
                   </span>
                 </Label>
               </div>

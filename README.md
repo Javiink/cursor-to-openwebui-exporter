@@ -39,6 +39,8 @@ La importación de OpenWebUI solo lee el JSON de los chats. Ese JSON lleva el te
 5. Pulsa **Exportar** y mantén la pestaña abierta. Si cierras o recargas la página, la exportación se pierde. Si Cursor pide esperar, la app espera y sigue sola.
 6. Cuando termine, pulsa **Descargar todo (ZIP)** o **Solo el JSON para importar**.
 
+En la propia app, el apartado **Cómo usar la app** explica cada opción, el procedimiento habitual y la importación en OpenWebUI.
+
 Si Cursor se niega a leer un chat archivado, la app lo indica y ofrece **Desarchivar, leer y volver a archivar**. Eso cambia tu cuenta, y solo ocurre si pulsas el botón. Si detienes la exportación, los chats que se habían desarchivado se vuelven a archivar. Si alguno queda sin archivar, la app te dice cuáles.
 
 Puedes **Detener**, **Continuar** con lo que falta o **Reintentar** los chats fallidos.
