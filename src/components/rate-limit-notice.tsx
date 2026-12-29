@@ -18,7 +18,7 @@ export function RateLimitNotice({ wait }: { wait: RateLimitWait }) {
 
   return (
     <p role="status" className="text-sm text-muted-foreground tabular-nums">
-      Límite de peticiones de Cursor ({wait.label}). Sigue sola en {countdown(wait.until - now)}.
+      Cursor rate limit ({wait.label}). Continues on its own in {countdown(wait.until - now)}.
     </p>
   );
 }

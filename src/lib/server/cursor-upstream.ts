@@ -102,7 +102,7 @@ export async function forwardToCursor(
 
     const { url } = (await upstream.json()) as { url?: string };
     if (!url?.startsWith("https://")) {
-      return appError(502, "invalid_download_url", "Cursor no devolvió una URL de descarga válida.");
+      return appError(502, "invalid_download_url", "Cursor did not return a valid download URL.");
     }
     const file = await fetch(url, {
       cache: "no-store",
@@ -113,17 +113,17 @@ export async function forwardToCursor(
       return appError(
         file.status === 404 ? 404 : 502,
         "artifact_download_failed",
-        `El almacén de artefactos respondió ${file.status}.`,
+        `The artifact store returned ${file.status}.`,
       );
     }
     return relay(file, "application/octet-stream");
   } catch (error) {
-    if (signal.aborted) return appError(499, "client_cancelled", "Petición cancelada.");
+    if (signal.aborted) return appError(499, "client_cancelled", "Request cancelled.");
     const timedOut = error instanceof Error && error.name === "TimeoutError";
     return appError(
       timedOut ? 504 : 502,
       timedOut ? "upstream_timeout" : "upstream_unreachable",
-      timedOut ? "Cursor tardó demasiado en responder." : "No se pudo conectar con la API de Cursor.",
+      timedOut ? "Cursor took too long to respond." : "Could not connect to the Cursor API.",
     );
   }
 }

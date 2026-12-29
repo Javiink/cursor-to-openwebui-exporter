@@ -150,12 +150,12 @@ export function toOpenWebUI(options: {
     }
   }
   if (turns.length === 0) {
-    append("assistant", `[Exportación] ${incompleteReason ?? "Este chat no tiene mensajes en Cursor."}`, null);
+    append("assistant", `[Export] ${incompleteReason ?? "This chat has no messages in Cursor."}`, null);
   }
 
   const tags = ["cursor"];
   if (item.projectName) tags.push(tag(item.projectName));
-  if (incompleteReason) tags.push("cursor_incompleto");
+  if (incompleteReason) tags.push("cursor_incomplete");
 
   return {
     chat: {

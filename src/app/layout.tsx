@@ -13,15 +13,14 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Exportar chats de Cursor a OpenWebUI",
-  description:
-    "Exporta los Cloud Agents y Projects de Cursor a JSON listo para importar en OpenWebUI.",
+  title: "Export Cursor chats to OpenWebUI",
+  description: "Export Cursor Cloud Agents and Projects to JSON ready to import into OpenWebUI.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
-      lang="es"
+      lang="en"
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col bg-background text-foreground">{children}</body>

@@ -25,7 +25,7 @@ export async function readAllPages<T>(
     onPage(items.length);
     if (!page.nextCursor) return items;
     if (seen.has(page.nextCursor)) {
-      throw new CursorApiError(0, "pagination_loop", "Cursor repitió una página y la lista quedó a medias.");
+      throw new CursorApiError(0, "pagination_loop", "Cursor repeated a page, so the list is incomplete.");
     }
     seen.add(page.nextCursor);
     cursor = page.nextCursor;
@@ -48,7 +48,7 @@ function toItem(agent: CursorAgent, kind: ChatKind, project: CursorProject | nul
 }
 
 function reason(error: unknown): string {
-  return error instanceof Error ? error.message : "error desconocido";
+  return error instanceof Error ? error.message : "unknown error";
 }
 
 export async function loadInventory(
@@ -60,7 +60,7 @@ export async function loadInventory(
   const byId = new Map<string, InventoryItem>();
 
   const agents = await readAllPages<CursorAgent>(client, { op: "agents" }, signal, (count) =>
-    onProgress(`${count} agentes encontrados`),
+    onProgress(`${count} agents found`),
   );
   for (const agent of agents) byId.set(agent.id, toItem(agent, "agent", null));
 
@@ -69,11 +69,11 @@ export async function loadInventory(
     projects = await readAllPages<CursorProject>(client, { op: "projects" }, signal);
   } catch (error) {
     if (signal.aborted || (error instanceof CursorApiError && error.fatal)) throw error;
-    warnings.push(`No se pudieron listar los Projects: ${reason(error)}`);
+    warnings.push(`Could not list Projects: ${reason(error)}`);
   }
 
   for (const [index, project] of projects.entries()) {
-    onProgress(`Revisando Project ${index + 1} de ${projects.length}`);
+    onProgress(`Checking Project ${index + 1} of ${projects.length}`);
     const coordinatorId = project.coordinatorAgentId ?? project.id;
     const coordinator = byId.get(coordinatorId);
     byId.set(
@@ -97,13 +97,13 @@ export async function loadInventory(
       const workers = await readAllPages<CursorAgent>(client, { op: "projectAgents", id: project.id }, signal);
       if (workers.length >= PROJECT_AGENT_CAP) {
         warnings.push(
-          `El Project ${label} llegó al tope de ${PROJECT_AGENT_CAP} agentes que Cursor asocia a un Project. Los más antiguos salen como agentes sueltos.`,
+          `Project ${label} reached the limit of ${PROJECT_AGENT_CAP} agents Cursor attaches to a Project. Older ones appear as standalone agents.`,
         );
       }
       for (const worker of workers) byId.set(worker.id, toItem(worker, "project-worker", project));
     } catch (error) {
       if (signal.aborted || (error instanceof CursorApiError && error.fatal)) throw error;
-      warnings.push(`No se pudieron listar los agentes del Project ${label}: ${reason(error)}`);
+      warnings.push(`Could not list the agents of Project ${label}: ${reason(error)}`);
     }
   }
 

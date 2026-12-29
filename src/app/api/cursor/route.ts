@@ -13,7 +13,7 @@ export async function POST(request: Request) {
   if (rejected) return rejected;
 
   const op = parseOp(await request.json().catch(() => null));
-  if (!op) return appError(400, "invalid_request", "Petición no válida.");
+  if (!op) return appError(400, "invalid_request", "Invalid request.");
 
   const key = apiKey();
   if (!key) return sampleResponse(op);

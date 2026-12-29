@@ -110,7 +110,7 @@ async function toError(response: Response): Promise<CursorApiError> {
   return new CursorApiError(
     response.status,
     nested?.code ?? body?.code ?? `http_${response.status}`,
-    nested?.message ?? body?.message ?? `La petición respondió ${response.status}.`,
+    nested?.message ?? body?.message ?? `The request returned ${response.status}.`,
   );
 }
 
@@ -164,7 +164,7 @@ export class CursorClient {
       } catch (cause) {
         if (signal?.aborted) throw signal.reason;
         if (cause instanceof CursorApiError) throw cause;
-        error = new CursorApiError(0, "network_error", "Se cortó la conexión con la aplicación.");
+        error = new CursorApiError(0, "network_error", "The connection to the app was lost.");
       }
 
       const transient = error.status === 0 || error.status >= 500 || error.status === 408;

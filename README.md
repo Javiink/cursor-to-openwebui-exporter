@@ -1,124 +1,124 @@
-# Exportar chats de Cursor a OpenWebUI
+# Export Cursor chats to OpenWebUI
 
 > [!CAUTION]
-> ## Aviso: código vibecodeado, sin revisión humana
+> ## Warning: vibecoded, not reviewed by a person
 >
-> **Este proyecto se ha escrito con un agente de programación (vibecoding). Ninguna persona ha revisado el código.**
+> **This project was written by a coding agent (vibecoding). No person has reviewed the code.**
 >
-> Úsalo bajo tu responsabilidad. Puede contener errores, fallos de seguridad o comportamientos no comprobados. Antes de darle una clave de Cursor o de usarlo con tus chats reales, lee el código. No lo expongas en un servidor público ni lo trates como software auditado.
+> Use it at your own risk. It may contain bugs, security flaws, or unchecked behavior. Before you give it a Cursor API key or use it with your real chats, read the code. Do not expose it on a public server, and do not treat it as audited software.
 >
-> La clave de la API solo debe vivir en el entorno del servidor. No la subas al repositorio ni la pegues en el navegador.
+> The API key belongs only in the server environment. Do not commit it, and do not paste it into the browser.
 
-Aplicación web que reúne los Cloud Agents y Projects de tu cuenta de Cursor y guarda cada conversación en JSON listo para importar en OpenWebUI.
+Web app that collects the Cloud Agents and Projects on your Cursor account and saves each conversation as JSON ready to import into OpenWebUI.
 
-## Qué exporta
+## What it exports
 
-- Los agentes de [cursor.com/agents](https://cursor.com/agents), incluidos los archivados.
-- Los Projects: el chat de tu coordinador y los agentes que lanzó.
-- De cada chat: conversación, detalle, runs, uso de tokens y lista de artefactos. Los archivos de los artefactos son opcionales y van solo en el ZIP.
-- Herramientas y razonamiento de los runs recientes. Cursor borra esos datos pasado un tiempo. Van en el JSON original, no en OpenWebUI.
+- Agents from [cursor.com/agents](https://cursor.com/agents), including archived ones.
+- Projects: your coordinator chat and the agents it launched.
+- For each chat: the conversation, details, runs, token usage, and the artifact list. Artifact files are optional and go only in the ZIP.
+- Tools and reasoning from recent runs. Cursor deletes that data after a while. It goes in the original JSON, not in OpenWebUI.
 
-No incluye chats locales del IDE, sesiones del CLI ni agentes borrados.
+It does not include local IDE chats, CLI sessions, or deleted agents.
 
-La importación de OpenWebUI solo lee el JSON de los chats. Ese JSON lleva el texto de la conversación. Las imágenes, los vídeos y el resto de archivos de los artefactos no entran en el chat importado: si los pediste, están en la carpeta `artefactos/` del ZIP y hay que abrirlos desde ahí. Cursor solo lista lo que el agente guardó en su carpeta de artefactos, hasta 100 archivos por chat. Las imágenes que adjuntaste tú en el chat no las devuelve la API.
+OpenWebUI import reads only the chat JSON. That JSON contains the conversation text. Images, videos, and other artifact files are not part of the imported chat: if you asked for them, they are in the ZIP folder `artifacts/` and you open them from there. Cursor only lists files the agent saved in its artifacts folder, up to 100 files per chat. Images you attached in the chat are not returned by the API.
 
-## Requisitos
+## Requirements
 
-- Node.js 20.9 o posterior.
-- Una clave de usuario de Cursor, creada en Cursor Dashboard → API Keys. Las claves de equipo o de servicio no sirven.
-- OpenWebUI, para importar el resultado. Lo comprobado en esta app es la versión 0.14.3.
+- Node.js 20.9 or later.
+- A Cursor user API key, created in Cursor Dashboard → API Keys. Team and service keys do not work.
+- OpenWebUI, to import the result. This app was checked against version 0.14.3.
 
-## Cómo usarla
+## How to use it
 
-1. Arranca la app (ver [Desarrollo local](#desarrollo-local)) o ábrela donde la hayas publicado.
-2. Configura la clave como `CLOUD_AGENTS_API_KEY` en el entorno del servidor. Sin esa variable, la app funciona con chats de ejemplo y no llama a Cursor.
-3. Pulsa **Cargar chats**. Puedes buscar por nombre, id o Project, y marcar o desmarcar los chats visibles.
-4. Elige las opciones de exportación:
-   - **Guardar herramientas y razonamiento**: activada por defecto. Solo llega de los chats recientes. Ocupa sitio en el ZIP y no se ve en OpenWebUI.
-   - **Descargar también los artefactos**: desactivada por defecto. Añade capturas, vídeos y otros archivos. El ZIP puede ocupar mucho.
-5. Pulsa **Exportar** y mantén la pestaña abierta. Si cierras o recargas la página, la exportación se pierde. Si Cursor pide esperar, la app espera y sigue sola.
-6. Cuando termine, pulsa **Descargar todo (ZIP)** o **Solo el JSON para importar**.
+1. Start the app (see [Local development](#local-development)) or open it wherever you published it.
+2. Set the key as `CLOUD_AGENTS_API_KEY` in the server environment. Without that variable, the app uses sample chats and does not call Cursor.
+3. Click **Load chats**. You can search by name, id, or Project, and select or clear the visible chats.
+4. Choose the export options:
+   - **Save tools and reasoning**: on by default. Available only for recent chats. It takes space in the ZIP and does not appear in OpenWebUI.
+   - **Also download artifacts**: off by default. Adds screenshots, videos, and other files. The ZIP can get large. Those files stay in the ZIP and are not imported into the OpenWebUI chat.
+5. Click **Export** and keep the tab open. If you close or reload the page, the export is lost. If Cursor asks the app to wait, the export waits and continues on its own.
+6. When it finishes, click **Download everything (ZIP)** or **Import JSON only**.
 
-En la propia app, el apartado **Cómo usar la app** explica cada opción, el procedimiento habitual y la importación en OpenWebUI.
+In the app, **How to use this app** explains each option, the usual steps, and how to import into OpenWebUI.
 
-Si Cursor se niega a leer un chat archivado, la app lo indica y ofrece **Desarchivar, leer y volver a archivar**. Eso cambia tu cuenta, y solo ocurre si pulsas el botón. Si detienes la exportación, los chats que se habían desarchivado se vuelven a archivar. Si alguno queda sin archivar, la app te dice cuáles.
+If Cursor refuses to read an archived chat, the app says so and offers **Unarchive, read, and archive again**. That changes your account, and it happens only if you click the button. If you stop the export, chats that were unarchived are archived again. If any stay unarchived, the app names them.
 
-Puedes **Detener**, **Continuar** con lo que falta o **Reintentar** los chats fallidos.
+You can **Stop**, **Continue** with what is left, or **Retry** the chats that failed.
 
-## Importar en OpenWebUI
+## Import into OpenWebUI
 
-OpenWebUI duplica un chat cada vez que se importa el mismo archivo. Importa cada archivo una sola vez y usa solo una de estas opciones:
+OpenWebUI duplicates a chat every time the same file is imported. Import each file once, and use only one of these:
 
-- `openwebui-import.json`, o los trozos `openwebui-import-01.json`, `-02.json`… si el conjunto pasa de 20 MB.
-- Los archivos de `por-project/`, si quieres cada Project en su carpeta.
-- Un archivo suelto de `chats/`.
+- `openwebui-import.json`, or the parts `openwebui-import-01.json`, `-02.json`, and so on if the set is larger than 20 MB.
+- The files in `by-project/`, if you want each Project in its own folder.
+- A single file from `chats/`.
 
-Importación normal: en OpenWebUI, **Ajustes → Controles de datos → Importar chats**, y elige el JSON.
+Normal import: in OpenWebUI, **Settings → Data Controls → Import Chats**, and choose the JSON.
 
-Para dejar cada Project en su carpeta, no importes el JSON general. Crea la carpeta en OpenWebUI y arrastra encima su archivo de `por-project/`. Después importa `sin-project.json` con la importación normal. Los chats archivados importados así aparecen sin archivar, porque al arrastrarlos sobre una carpeta OpenWebUI no conserva el archivo.
+To put each Project in its own folder, do not import the combined JSON. Create the folder in OpenWebUI and drop that Project’s file from `by-project/` onto it. Then import `no-project.json` with the normal import. Archived chats imported this way show up unarchived, because dropping a file onto a folder does not keep the archived flag.
 
-Si vuelves a exportar chats que ya habías importado, borra antes en OpenWebUI los chats antiguos. Si no, quedarían duplicados.
+If you export chats you already imported, delete the old chats in OpenWebUI first. Otherwise they will be duplicated.
 
-## Contenido del ZIP
+## ZIP contents
 
-| Ruta | Contenido |
+| Path | Contents |
 | --- | --- |
-| `openwebui-import.json` | Todos los chats, listos para importar. Si pasan de 20 MB se reparten en `openwebui-import-01.json`, `-02.json`… |
-| `por-project/` | Los mismos chats, separados por Project, y `sin-project.json` con el resto |
-| `chats/` | Un archivo importable por chat |
-| `cursor-original/` | Todo lo que devolvió Cursor para cada chat, sin convertir |
-| `artefactos/` | Archivos de los artefactos, si marcaste la casilla al exportar |
-| `manifest.json` | Resumen: qué se exportó, qué falta y por qué |
+| `openwebui-import.json` | Every chat, ready to import. If the set is larger than 20 MB, it is split into `openwebui-import-01.json`, `-02.json`, and so on |
+| `by-project/` | The same chats, split by Project, plus `no-project.json` for the rest |
+| `chats/` | One importable file per chat |
+| `cursor-original/` | Everything Cursor returned for each chat, unconverted |
+| `artifacts/` | Artifact files, if you selected that option when exporting |
+| `manifest.json` | Summary: what was exported, what is missing, and why |
 
-## Cómo se convierten los chats
+## How chats are converted
 
-- Cursor devuelve cada aviso de progreso como un mensaje suelto. En OpenWebUI, los mensajes seguidos del agente se unen en una sola respuesta. El original queda en `cursor-original/`.
-- Cursor guarda como mensajes tuyos los avisos automáticos, por ejemplo los que mandan los agentes de un Project a su coordinador. En OpenWebUI aparecen plegados al principio de la respuesta del agente, con el título «Aviso automático de Cursor». Si tú pegas uno de esos avisos dentro de un mensaje, ese mensaje sigue siendo tuyo.
-- La mayoría de los mensajes de Cursor no trae fecha. Se toma la del run cuando se puede saber a cuál corresponde cada mensaje, o la que trae el propio aviso. Si no, los mensajes conservan el orden con fechas aproximadas. OpenWebUI ordena los mensajes por fecha, así que las fechas del JSON siempre van hacia delante.
-- El modelo aparece como `Cursor Cloud Agent`, porque la API no dice cuál se usó.
-- La URL, los repositorios, las ramas y el uso de tokens van en `meta.cursor`. Las etiquetas son `cursor`, el nombre del Project y `cursor_incompleto` si falta la conversación.
+- Cursor returns each progress note as its own message. In OpenWebUI, consecutive agent messages are joined into one reply. The original stays in `cursor-original/`.
+- Cursor stores automatic notices as your messages, for example reports from a Project’s agents to its coordinator. In OpenWebUI they appear collapsed at the start of the agent reply, titled “Cursor automatic notice”. If you paste one of those notices inside a message, that message stays yours.
+- Most Cursor messages have no date. The date comes from the run when the app can tell which run a message belongs to, or from the date on the notice itself. Otherwise the messages keep their order with approximate dates. OpenWebUI sorts messages by date, so the dates in the JSON always move forward.
+- The model is shown as `Cursor Cloud Agent`, because the API does not say which one was used.
+- The URL, repositories, branches, and token usage go in `meta.cursor`. The tags are `cursor`, the Project name, and `cursor_incomplete` if the conversation is missing.
 
-## Límites de peticiones
+## Rate limits
 
-Los límites de Cursor son por usuario y se comparten entre todas sus claves. La app:
+Cursor limits are per user and shared by every key on that account. The app:
 
-- usa como mucho el 80 % del límite por minuto y por hora de cada endpoint;
-- ante un `429`, espera lo que indica `Retry-After` y sigue sola, aunque sea casi una hora;
-- reintenta los errores 5xx y los cortes de red hasta 5 veces;
-- permite detener, continuar y reintentar solo lo que falta.
+- uses at most 80% of each endpoint’s per-minute and per-hour limit;
+- on a `429`, waits for the time in `Retry-After` and continues on its own, even if that is nearly an hour;
+- retries 5xx errors and dropped connections up to 5 times;
+- can stop, continue, and retry only what is missing.
 
-El servidor hace una sola llamada a Cursor por petición. Las esperas ocurren en el navegador, así que una exportación larga no choca con el tiempo máximo del servidor. La app exporta hasta 4 chats a la vez.
+The server makes one Cursor call per request. Waits happen in the browser, so a long export does not run into the server time limit. The app exports up to 4 chats at a time.
 
-## Limitaciones de la API de Cursor
+## Cursor API limitations
 
-- La conversación solo está en `GET /v0/agents/{id}/conversation`. Esa respuesta es texto: no trae imágenes ni archivos. Si no está disponible, el chat se marca como incompleto y conserva la respuesta final de cada run.
-- La documentación de ese endpoint dice que rechaza los agentes archivados. Si ocurre, la app ofrece desarchivarlos uno a uno, leerlos y volver a archivarlos.
-- Un Project devuelve como máximo los 1.000 agentes más recientes de tu coordinador.
-- Cursor lista hasta 100 artefactos por agente.
-- El historial de herramientas de un run caduca. Pasado ese plazo, la conversación sigue exportándose y esos pasos quedan marcados como caducados en `manifest.json`.
+- The conversation is only available from `GET /v0/agents/{id}/conversation`. That response is text: it has no images or files. If it is unavailable, the chat is marked incomplete and keeps the final reply of each run.
+- That endpoint’s documentation says it rejects archived agents. If that happens, the app offers to unarchive them one by one, read them, and archive them again.
+- A Project returns at most the 1,000 most recent agents of its coordinator.
+- Cursor lists up to 100 artifacts per agent.
+- A run’s tool history expires. After that, the conversation is still exported and those steps are marked as expired in `manifest.json`.
 
-## Acceso
+## Access
 
-La clave no sale del servidor. Quien use la app con una clave configurada solo puede hacerlo si su sesión corresponde a la cuenta dueña de esa clave: el servidor lo compara con `GET /v1/me`. En el servidor de desarrollo local no hay esa comprobación, así que no expongas ese servidor a otras personas.
+The key never leaves the server. Someone using the app with a configured key can do so only if their session matches the account that owns the key: the server checks this with `GET /v1/me`. The local development server does not perform that check, so do not expose it to other people.
 
-Las peticiones que cambian algo y llegan desde otro sitio se rechazan.
+Requests that change something and arrive from another site are rejected.
 
-## Desarrollo local
+## Local development
 
 ```bash
 npm install
 npm run dev -- --hostname 127.0.0.1 --port 43147
 ```
 
-Abre `http://127.0.0.1:43147`. Sin `CLOUD_AGENTS_API_KEY`, verás chats de ejemplo.
+Open `http://127.0.0.1:43147`. Without `CLOUD_AGENTS_API_KEY`, you will see sample chats.
 
-Para usar tu cuenta, define la variable en el entorno del proceso antes de arrancar. No la escribas en un archivo del repositorio.
+To use your account, set the variable in the process environment before starting. Do not write it into a file in the repository.
 
 ```bash
-CLOUD_AGENTS_API_KEY=tu_clave npm run dev -- --hostname 127.0.0.1 --port 43147
+CLOUD_AGENTS_API_KEY=your_key npm run dev -- --hostname 127.0.0.1 --port 43147
 ```
 
-Otros comandos:
+Other commands:
 
 ```bash
 npm run lint
@@ -126,4 +126,4 @@ npm run build
 npm start -- --hostname 127.0.0.1 --port 43147
 ```
 
-El proyecto usa Next.js, TypeScript y Tailwind.
+The project uses Next.js, TypeScript, and Tailwind.

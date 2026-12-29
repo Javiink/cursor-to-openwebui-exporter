@@ -48,7 +48,7 @@ function rethrowIfStopping(error: unknown, session: ExportSession) {
 
 function describe(error: unknown): string {
   if (error instanceof CursorApiError) return `${error.message} (${error.code})`;
-  return error instanceof Error ? error.message : "error desconocido";
+  return error instanceof Error ? error.message : "unknown error";
 }
 
 function archiveOp(item: InventoryItem, archived: boolean): CursorOp {
@@ -118,14 +118,14 @@ async function readSteps(item: InventoryItem, runs: CursorRun[], session: Export
         session.signal,
       );
       session.signal.throwIfAborted();
-      if (!steps[run.id].complete) gaps.push({ part: "pasos", reason: `${run.id}: la lectura se cortó antes del final.` });
+      if (!steps[run.id].complete) gaps.push({ part: "steps", reason: `${run.id}: the read stopped before the end.` });
     } catch (error) {
       rethrowIfStopping(error, session);
       if (error instanceof CursorApiError && error.status === 410) {
         session.stepsExpiredBefore = Math.max(session.stepsExpiredBefore, endedAt);
         expired += 1;
       } else {
-        gaps.push({ part: "pasos", reason: `${run.id}: ${describe(error)}` });
+        gaps.push({ part: "steps", reason: `${run.id}: ${describe(error)}` });
       }
     }
   }
@@ -144,7 +144,7 @@ async function readFiles(item: InventoryItem, artifacts: CursorArtifact[], sessi
       files.push({ path: artifact.path, blob });
     } catch (error) {
       rethrowIfStopping(error, session);
-      gaps.push({ part: "artefactos", reason: `${artifact.path}: ${describe(error)}` });
+      gaps.push({ part: "artifacts", reason: `${artifact.path}: ${describe(error)}` });
     }
   }
   return files;
@@ -167,7 +167,7 @@ export async function exportChat(item: InventoryItem, session: ExportSession): P
 
   const readUsage = async () => {
     if (session.usageUnavailable) {
-      gaps.push({ part: "uso de tokens", reason: session.usageUnavailable });
+      gaps.push({ part: "token usage", reason: session.usageUnavailable });
       return null;
     }
     try {
@@ -182,10 +182,10 @@ export async function exportChat(item: InventoryItem, session: ExportSession): P
 
   const { conversation, error: conversationError } = await readConversation(item, session);
   const [agent, runs, usage, artifactList] = await Promise.all([
-    optional("detalle", client.json<CursorAgent>({ op: "agent", id: item.id }, signal)),
+    optional("details", client.json<CursorAgent>({ op: "agent", id: item.id }, signal)),
     optional("runs", readAllPages<CursorRun>(client, { op: "runs", id: item.id }, signal)),
-    optional("uso de tokens", readUsage()),
-    optional("artefactos", client.json<{ items?: CursorArtifact[] }>({ op: "artifacts", id: item.id }, signal)),
+    optional("token usage", readUsage()),
+    optional("artifacts", client.json<{ items?: CursorArtifact[] }>({ op: "artifacts", id: item.id }, signal)),
   ]);
 
   if (conversationError && !runs) throw conversationError;
@@ -198,7 +198,7 @@ export async function exportChat(item: InventoryItem, session: ExportSession): P
     }
   }
   if (runs?.some((run) => !FINISHED.has(run.status))) {
-    gaps.push({ part: "conversación", reason: "El chat seguía trabajando al exportarlo; lo posterior no está incluido." });
+    gaps.push({ part: "conversation", reason: "The chat was still working when it was exported; later activity is not included." });
   }
 
   const artifacts = artifactList?.items ?? [];
@@ -206,7 +206,7 @@ export async function exportChat(item: InventoryItem, session: ExportSession): P
   const files = options.files ? await readFiles(item, artifacts, session, gaps) : [];
 
   const incompleteReason = conversationError
-    ? `Cursor no devolvió la conversación: ${describe(conversationError)}. Solo están las respuestas finales de cada run.`
+    ? `Cursor did not return the conversation: ${describe(conversationError)}. Only the final reply of each run is included.`
     : null;
 
   const { chat, dates } = toOpenWebUI({

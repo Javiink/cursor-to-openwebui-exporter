@@ -15,25 +15,25 @@ const WORKER = "bc-sample-refunds";
 const agents: CursorAgent[] = [
   {
     id: README_AGENT,
-    name: "Añadir README con instrucciones de arranque",
+    name: "Add a README with startup instructions",
     status: "ACTIVE",
     url: `https://cursor.com/agents/${README_AGENT}`,
     createdAt: "2026-04-13T18:30:00.000Z",
     updatedAt: "2026-04-13T18:52:00.000Z",
-    repos: [{ url: "https://github.com/ejemplo/web-app", startingRef: "main" }],
+    repos: [{ url: "https://github.com/example/web-app", startingRef: "main" }],
   },
   {
     id: WORKER,
-    name: "Mover reembolsos al nuevo cliente de pagos",
+    name: "Move refunds to the new payments client",
     status: "ARCHIVED",
     url: `https://cursor.com/agents/${WORKER}`,
     createdAt: "2026-04-12T09:10:00.000Z",
     updatedAt: "2026-04-12T09:31:00.000Z",
-    repos: [{ url: "https://github.com/ejemplo/payments", startingRef: "main" }],
+    repos: [{ url: "https://github.com/example/payments", startingRef: "main" }],
   },
   {
     id: COORDINATOR,
-    name: "Migración de pagos",
+    name: "Payments migration",
     status: "ACTIVE",
     url: `https://cursor.com/agents/${COORDINATOR}`,
     createdAt: "2026-04-12T09:00:00.000Z",
@@ -45,7 +45,7 @@ const agents: CursorAgent[] = [
 const projects: CursorProject[] = [
   {
     id: COORDINATOR,
-    name: "Migración de pagos",
+    name: "Payments migration",
     status: "ACTIVE",
     coordinatorAgentId: COORDINATOR,
     url: `https://cursor.com/agents/${COORDINATOR}`,
@@ -56,27 +56,27 @@ const projects: CursorProject[] = [
 
 const conversations: Record<string, ConversationMessage[]> = {
   [README_AGENT]: [
-    { id: "msg_1", type: "user_message", text: "Añade un README.md con instrucciones de instalación." },
-    { id: "msg_2", type: "assistant_message", text: "Voy a revisar la estructura del proyecto." },
+    { id: "msg_1", type: "user_message", text: "Add a README.md with installation instructions." },
+    { id: "msg_2", type: "assistant_message", text: "I'll look at the project structure." },
     {
       id: "msg_3",
       type: "assistant_message",
-      text: "README creado:\n\n```bash\nnpm install\nnpm run dev\n```",
+      text: "README created:\n\n```bash\nnpm install\nnpm run dev\n```",
     },
-    { id: "msg_4", type: "user_message", text: "Añade también una sección de problemas frecuentes." },
-    { id: "msg_5", type: "assistant_message", text: "He añadido la sección de problemas frecuentes." },
+    { id: "msg_4", type: "user_message", text: "Also add a troubleshooting section." },
+    { id: "msg_5", type: "assistant_message", text: "I added the troubleshooting section." },
   ],
   [COORDINATOR]: [
-    { id: "msg_1", type: "user_message", text: "Coordina la migración al nuevo proveedor de pagos." },
+    { id: "msg_1", type: "user_message", text: "Coordinate the move to the new payments provider." },
     {
       id: "msg_2",
       type: "assistant_message",
-      text: "He dividido el trabajo en el cliente de pagos y los reembolsos.",
+      text: "I split the work into the payments client and the refunds.",
     },
   ],
   [WORKER]: [
-    { id: "msg_1", type: "user_message", text: "Mueve los reembolsos al nuevo cliente de pagos." },
-    { id: "msg_2", type: "assistant_message", text: "Los reembolsos usan ahora el cliente nuevo." },
+    { id: "msg_1", type: "user_message", text: "Move refunds to the new payments client." },
+    { id: "msg_2", type: "assistant_message", text: "Refunds now use the new client." },
   ],
 };
 
@@ -94,12 +94,12 @@ function run(id: string, createdAt: string, minutes: number, result: string): Cu
 
 const runs: Record<string, CursorRun[]> = {
   [README_AGENT]: [
-    run("run-sample-2", "2026-04-13T18:48:00.000Z", 4, "He añadido la sección de problemas frecuentes."),
+    run("run-sample-2", "2026-04-13T18:48:00.000Z", 4, "I added the troubleshooting section."),
     run(
       "run-sample-1",
       "2026-04-13T18:30:00.000Z",
       6,
-      "README creado:\n\n```bash\nnpm install\nnpm run dev\n```",
+      "README created:\n\n```bash\nnpm install\nnpm run dev\n```",
     ),
   ],
   [COORDINATOR]: [
@@ -107,11 +107,11 @@ const runs: Record<string, CursorRun[]> = {
       "run-sample-3",
       "2026-04-12T09:00:00.000Z",
       3,
-      "He dividido el trabajo en el cliente de pagos y los reembolsos.",
+      "I split the work into the payments client and the refunds.",
     ),
   ],
   [WORKER]: [
-    run("run-sample-4", "2026-04-12T09:10:00.000Z", 21, "Los reembolsos usan ahora el cliente nuevo."),
+    run("run-sample-4", "2026-04-12T09:10:00.000Z", 21, "Refunds now use the new client."),
   ],
 };
 
@@ -122,7 +122,7 @@ const artifacts: Record<string, CursorArtifact[]> = {
 };
 
 const SAMPLE_STREAM = [
-  ["thinking", { text: "Primero miro qué hay en el proyecto." }],
+  ["thinking", { text: "First I'll see what is in the project." }],
   ["tool_call", { callId: "call-1", name: "read_file", status: "running", args: { path: "package.json" } }],
   [
     "tool_call",
@@ -152,7 +152,7 @@ export function sampleResponse(op: CursorOp): Response {
   if (op.op === "projectAgents") return json({ items: agents.filter((agent) => agent.id === WORKER) });
 
   const agent = agents.find((candidate) => candidate.id === op.id);
-  if (!agent) return appError(404, "agent_not_found", "Ese chat de ejemplo no existe.");
+  if (!agent) return appError(404, "agent_not_found", "That sample chat does not exist.");
 
   switch (op.op) {
     case "agent":
@@ -169,7 +169,7 @@ export function sampleResponse(op: CursorOp): Response {
     case "artifacts":
       return json({ items: artifacts[op.id] ?? [] });
     case "artifactFile":
-      return new Response("Vista previa del README de ejemplo.", {
+      return new Response("Sample README preview.", {
         headers: { ...PRIVATE_HEADERS, "content-type": "application/octet-stream" },
       });
     case "conversation":

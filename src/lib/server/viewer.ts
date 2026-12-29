@@ -17,7 +17,7 @@ async function keyOwner(key: string): Promise<KeyOwner | Response> {
     return appError(502, "upstream_unreachable", "No se pudo conectar con la API de Cursor.");
   }
   if (response.status === 401) {
-    return appError(401, "invalid_api_key", "Cursor ha rechazado la clave API. Revisa que siga activa.");
+    return appError(401, "invalid_api_key", "Cursor rejected the API key. Check that it is still active.");
   }
   if (!response.ok) {
     const headers = new Headers({ ...PRIVATE_HEADERS, "content-type": "application/json" });
@@ -41,7 +41,7 @@ export async function authorizeKeyOwner(request: Request, key: string): Promise<
     return appError(
       401,
       "viewer_unverified",
-      "No se pudo comprobar quién abre la app. Publícala como privada y entra con tu cuenta.",
+      "Could not verify who is opening the app. Publish it as private and sign in with your account.",
     );
   }
 
@@ -60,8 +60,8 @@ export async function authorizeKeyOwner(request: Request, key: string): Promise<
       403,
       "viewer_not_key_owner",
       owner.userId === null && owner.email === null
-        ? "La clave configurada es de equipo o de servicio. Usa una clave de usuario para exportar tus chats."
-        : "Solo la persona dueña de la clave API puede exportar estos chats.",
+        ? "The configured key is a team or service key. Use a user key to export your chats."
+        : "Only the person who owns the API key can export these chats.",
     );
   }
   return owner;

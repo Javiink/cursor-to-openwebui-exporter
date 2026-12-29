@@ -35,7 +35,7 @@ function notice(attributes: string, body: string): string {
   const kind = attributes.match(/\bkind="([^"]+)"/)?.[1];
   const label = titles.length > 0 ? titles.join(" · ") : kind?.replaceAll("_", " ");
   return collapsed(
-    label ? `Aviso automático de Cursor: ${label}` : "Aviso automático de Cursor",
+    label ? `Cursor automatic notice: ${label}` : "Cursor automatic notice",
     body.replace(/^[ \t]*<\/?task>[ \t]*$/gm, ""),
   );
 }
@@ -63,7 +63,7 @@ export function parseUserMessage(text: string): ParsedMessage {
   }
 
   if (PUBLISH_NOTICE.test(rest)) {
-    parts.push({ kind: "notice", text: collapsed("Aviso automático de Cursor: app publicada", rest) });
+    parts.push({ kind: "notice", text: collapsed("Cursor automatic notice: app published", rest) });
   } else {
     const own = rest.match(USER_QUERY)?.[1] ?? rest;
     if (own.trim()) parts.push({ kind: "user", text: own });

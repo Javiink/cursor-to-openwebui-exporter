@@ -1,170 +1,161 @@
 const sections = [
   {
-    title: "Para qué sirve cada opción",
+    title: "What each option does",
     body: (
       <>
         <p>
-          <strong>Cargar chats</strong> pide a Cursor la lista de agentes y Projects de la cuenta dueña de la
-          clave. <strong>Volver a cargar</strong> actualiza esa lista. La búsqueda filtra por nombre, id o
-          Project. <strong>Marcar</strong> y <strong>Desmarcar</strong> actúan sobre lo que se ve en ese
-          momento: todos los chats, o solo los resultados si hay una búsqueda.
+          <strong>Load chats</strong> asks Cursor for the agents and Projects on the account that owns the
+          key. <strong>Reload</strong> refreshes that list. Search filters by name, id, or Project.{" "}
+          <strong>Select</strong> and <strong>Clear</strong> apply to what is visible: every chat, or only
+          the search results.
         </p>
         <p>
-          <strong>Guardar herramientas y razonamiento</strong> viene activada. Guarda, de los chats recientes,
-          las llamadas a herramientas y el razonamiento. Cursor borra esos datos al poco tiempo, así que en
-          chats antiguos no habrá nada que guardar. Quedan en <code>cursor-original/</code> y no aparecen en
-          OpenWebUI.
+          <strong>Save tools and reasoning</strong> is on by default. It stores tool calls and reasoning from
+          recent chats. Cursor deletes that data after a short time, so older chats have nothing to save. It
+          goes in <code>cursor-original/</code> and does not appear in OpenWebUI.
         </p>
         <p>
-          <strong>Descargar también los artefactos</strong> viene desactivada. Si la marcas, el ZIP incluye
-          las capturas, los vídeos y los demás archivos que el agente guardó en su carpeta de artefactos,
-          dentro de <code>artefactos/</code>. El ZIP puede ocupar mucho. Esos archivos no entran en el chat
-          que importas en OpenWebUI.
+          <strong>Also download artifacts</strong> is off by default. When it is on, the ZIP includes the
+          screenshots, videos, and other files the agent saved in its artifacts folder, under{" "}
+          <code>artifacts/</code>. The ZIP can get large. Those files are not part of the chat you import
+          into OpenWebUI.
         </p>
         <p>
-          <strong>Exportar</strong> lee los chats marcados. <strong>Detener</strong> corta la exportación.
-          Después puedes <strong>Continuar</strong> con los que faltan o <strong>Reintentar</strong> los que
-          fallaron. <strong>Empezar de nuevo</strong> descarta el resultado y vuelve a exportar la selección
-          actual.
+          <strong>Export</strong> reads the selected chats. <strong>Stop</strong> ends the export. You can
+          then <strong>Continue</strong> with what is left, or <strong>Retry</strong> the chats that failed.{" "}
+          <strong>Start over</strong> discards the result and exports the current selection again.
         </p>
         <p>
-          <strong>Descargar todo (ZIP)</strong> trae los chats, el original de Cursor y, si los pediste, los
-          artefactos. <strong>Solo el JSON para importar</strong> baja únicamente los archivos que OpenWebUI
-          puede importar.
+          <strong>Download everything (ZIP)</strong> includes the chats, the original Cursor data, and the
+          artifacts if you asked for them. <strong>Import JSON only</strong> downloads just the files
+          OpenWebUI can import.
         </p>
       </>
     ),
   },
   {
-    title: "Procedimiento habitual",
+    title: "Usual steps",
     body: (
       <ol className="list-decimal space-y-2 pl-5">
-        <li>Pulsa <strong>Cargar chats</strong> y espera a que termine la lista.</li>
         <li>
-          Marca los chats que quieras. Para un Project, marca el coordinador y los agentes de ese Project si
-          también los quieres.
+          Click <strong>Load chats</strong> and wait for the list to finish.
         </li>
         <li>
-          Deja las opciones como están, salvo que quieras los archivos de los artefactos en el ZIP.
+          Select the chats you want. For a Project, select the coordinator and that Project&apos;s agents if
+          you want those too.
         </li>
+        <li>Leave the options as they are, unless you want the artifact files in the ZIP.</li>
         <li>
-          Pulsa <strong>Exportar</strong> y mantén esta pestaña abierta hasta el final. Si la cierras o la
-          recargas, hay que empezar otra vez.
+          Click <strong>Export</strong> and keep this tab open until it finishes. If you close or reload
+          the page, you have to start again.
         </li>
-        <li>
-          Si Cursor pide esperar, la app muestra el tiempo y sigue sola. No hace falta pulsar nada.
-        </li>
-        <li>
-          Descarga el ZIP o solo el JSON, e impórtalo en OpenWebUI como se explica más abajo.
-        </li>
+        <li>If Cursor asks the app to wait, the app shows the time and continues on its own.</li>
+        <li>Download the ZIP or just the JSON, and import it into OpenWebUI as described below.</li>
       </ol>
     ),
   },
   {
-    title: "Importar en OpenWebUI",
+    title: "Import into OpenWebUI",
     body: (
       <>
         <p>
-          OpenWebUI añade los chats importados junto a los que ya tienes. Si importas el mismo archivo otra
-          vez, los chats quedan duplicados. Usa una sola de estas vías.
+          OpenWebUI adds imported chats next to the ones you already have. Importing the same file again
+          duplicates those chats. Use only one of these methods.
         </p>
         <p>
-          <strong>Todos los chats juntos.</strong> En OpenWebUI abre Ajustes, Controles de datos, Importar
-          chats, y elige <code>openwebui-import.json</code>. Si la exportación pasó de 20 MB, importa cada
-          trozo: <code>openwebui-import-01.json</code>, <code>-02.json</code> y los siguientes.
+          <strong>All chats together.</strong> In OpenWebUI open Settings, Data Controls, Import Chats, and
+          choose <code>openwebui-import.json</code>. If the export was larger than 20 MB, import each part:{" "}
+          <code>openwebui-import-01.json</code>, <code>-02.json</code>, and so on.
         </p>
         <p>
-          <strong>Cada Project en su carpeta.</strong> La importación de OpenWebUI no crea carpetas. No
-          importes el JSON general. Crea una carpeta por Project, descomprime el ZIP y arrastra el archivo de{" "}
-          <code>por-project/</code> encima de esa carpeta. Los chats sueltos están en{" "}
-          <code>sin-project.json</code>: impórtalo con Importar chats, porque ese archivo no va a ninguna
-          carpeta. Los chats que en Cursor estaban archivados aparecen sin archivar cuando los arrastras a
-          una carpeta.
+          <strong>Each Project in its own folder.</strong> OpenWebUI import does not create folders. Do not
+          import the combined JSON. Create one folder per Project, unzip the download, and drop that
+          Project&apos;s file from <code>by-project/</code> onto the folder. Loose chats are in{" "}
+          <code>no-project.json</code>: import that file with Import Chats, because it does not belong in a
+          folder. Chats that were archived in Cursor show up unarchived when you drop them onto a folder.
         </p>
         <p>
-          <strong>Un solo chat.</strong> Cada archivo de <code>chats/</code> se puede importar igual, con
-          Importar chats.
+          <strong>A single chat.</strong> Each file in <code>chats/</code> can be imported the same way,
+          with Import Chats.
         </p>
         <p>
-          Si vuelves a exportar chats que ya habías importado, por ejemplo después de un cambio en la
-          conversión, borra antes en OpenWebUI los chats antiguos y luego importa los nuevos.
+          If you export chats you already imported, for example after a change in the conversion, delete the
+          old chats in OpenWebUI first and then import the new ones.
         </p>
       </>
     ),
   },
   {
-    title: "Qué verás al abrir un chat importado",
+    title: "What an imported chat looks like",
     body: (
       <>
         <p>
-          El chat importado lleva el texto de la conversación. Los mensajes seguidos del agente se unen en
-          una sola respuesta. El modelo aparece como <code>Cursor Cloud Agent</code>, porque Cursor no dice
-          cuál se usó.
+          The imported chat contains the conversation text. Consecutive agent messages are joined into one
+          reply. The model is shown as <code>Cursor Cloud Agent</code>, because Cursor does not say which
+          model was used.
         </p>
         <p>
-          En un Project, Cursor guarda como mensajes tuyos los avisos automáticos, por ejemplo cuando un
-          agente termina y se lo cuenta al coordinador. En OpenWebUI esos avisos salen plegados al principio
-          de la respuesta del agente, con el título «Aviso automático de Cursor». Ábrelos para leer el
-          contenido. Si pegas uno de esos avisos dentro de un mensaje tuyo, ese mensaje sigue siendo tuyo.
+          In a Project, Cursor stores automatic notices as your messages, for example when an agent finishes
+          and reports to the coordinator. In OpenWebUI those notices appear collapsed at the start of the
+          agent reply, titled “Cursor automatic notice”. Open one to read it. If you paste one of those
+          notices inside a message of your own, that message stays yours.
         </p>
         <p>
-          Las fechas son las de Cursor cuando se puede saber a qué turno corresponde cada mensaje. Si no,
-          los mensajes conservan el orden con fechas aproximadas.
+          Dates come from Cursor when the app can tell which turn a message belongs to. Otherwise the
+          messages keep their order with approximate dates.
         </p>
         <p>
-          Las imágenes, los vídeos y el resto de archivos no se ven dentro del chat importado. La
-          conversación que entrega Cursor es solo texto. Si marcaste la descarga de artefactos, esos
-          archivos están en el ZIP, en <code>artefactos/</code>, agrupados por el id del chat. Cursor solo
-          entrega lo que el agente guardó en su carpeta de artefactos, hasta 100 archivos por chat. Las
-          imágenes que adjuntaste tú en el chat no las devuelve la API.
+          Images, videos, and other files do not appear inside the imported chat. The conversation Cursor
+          returns is text only. If you turned on artifact download, those files are in the ZIP under{" "}
+          <code>artifacts/</code>, grouped by chat id. Cursor only returns files the agent saved in its
+          artifacts folder, up to 100 files per chat. Images you attached yourself are not returned by the
+          API.
         </p>
         <p>
-          La dirección del chat en Cursor, los repositorios, las ramas y el uso de tokens quedan en los
-          datos del chat importado. Las etiquetas son <code>cursor</code>, el nombre del Project y, si faltó
-          la conversación, <code>cursor_incompleto</code>.
+          The Cursor chat URL, repositories, branches, and token usage are stored with the imported chat.
+          The tags are <code>cursor</code>, the Project name, and <code>cursor_incomplete</code> when the
+          conversation is missing.
         </p>
       </>
     ),
   },
   {
-    title: "Chats archivados, cortes y datos que faltan",
+    title: "Archived chats, stops, and missing data",
     body: (
       <>
         <p>
-          La lista incluye los chats archivados. Si Cursor se niega a entregar la conversación de uno
-          mientras está archivado, la app lo indica al terminar. <strong>Desarchivar, leer y volver a
-          archivar</strong> es lo único que cambia algo en tu cuenta de Cursor, y solo ocurre si pulsas ese
-          botón. Si detienes la exportación, los chats que se habían desarchivado se vuelven a archivar. Si
-          alguno queda sin archivar, la app te dice cuáles.
+          The list includes archived chats. If Cursor refuses to return a conversation while the chat is
+          archived, the app says so when the export finishes.{" "}
+          <strong>Unarchive, read, and archive again</strong> is the only action that changes your Cursor
+          account, and it happens only if you click that button. If you stop the export, chats that were
+          unarchived are archived again. If any stay unarchived, the app names them.
         </p>
         <p>
-          Un chat <strong>incompleto</strong> es uno del que Cursor no devolvió la conversación. En ese caso
-          se guarda la respuesta final de cada turno. Si falta otro dato, como el uso de tokens o la lista
-          de artefactos, la conversación sí está y el detalle queda en <code>manifest.json</code>.
+          An <strong>incomplete</strong> chat is one whose conversation Cursor did not return. In that case
+          the export keeps the final reply of each turn. If some other detail is missing, such as token
+          usage or the artifact list, the conversation is still there and the detail is in{" "}
+          <code>manifest.json</code>.
         </p>
-        <p>
-          Si un chat seguía trabajando al exportarlo, lo que ocurra después no entra en el archivo.
-        </p>
+        <p>If a chat was still working when you exported it, anything after that is not in the file.</p>
       </>
     ),
   },
   {
-    title: "Clave, chats de ejemplo y qué no se exporta",
+    title: "API key, sample chats, and what is not exported",
     body: (
       <>
         <p>
-          La app usa la clave de usuario configurada en el servidor. Esa clave no se pide en esta página y
-          no sale hacia el navegador. Tiene que ser una clave de usuario de Cursor: las de equipo o de
-          servicio no sirven para leer tus chats. Solo la persona dueña de la clave puede usar la app
-          publicada.
+          The app uses the user API key configured on the server. This page does not ask for the key, and
+          the key is not sent to the browser. It must be a Cursor user key: team and service keys cannot
+          read your chats. Only the person who owns the key can use the published app.
         </p>
         <p>
-          Si el servidor no tiene clave, verás un aviso de chats de ejemplo. Esos chats son inventados y
-          sirven para probar la exportación y la importación.
+          If the server has no key, you will see a sample-chats notice. Those chats are invented, and they
+          are enough to try the export and the import.
         </p>
         <p>
-          No se exportan los chats locales del IDE, las sesiones del CLI ni los agentes que ya se borraron
-          en Cursor. Un Project incluye como máximo los 1.000 agentes más recientes de su coordinador.
+          Local IDE chats, CLI sessions, and agents already deleted in Cursor are not exported. A Project
+          includes at most the 1,000 most recent agents of its coordinator.
         </p>
       </>
     ),
@@ -175,9 +166,9 @@ export function UsageGuide() {
   return (
     <section className="rounded-xl border bg-card text-card-foreground">
       <div className="flex flex-col gap-1 px-6 py-5">
-        <h2 className="text-base font-semibold">Cómo usar la app</h2>
+        <h2 className="text-base font-semibold">How to use this app</h2>
         <p className="text-sm text-muted-foreground">
-          Opciones, pasos habituales e importación en OpenWebUI. Abre solo el apartado que necesites.
+          Options, usual steps, and importing into OpenWebUI. Open only the section you need.
         </p>
       </div>
       <div className="divide-y border-t">

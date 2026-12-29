@@ -72,12 +72,12 @@ export async function buildZip(options: {
   }
   const loose = chats.filter((chat) => !chat.item.projectId);
   if (projects.size > 0 && loose.length > 0) {
-    for (const file of named("por-project/sin-project", splitForImport(loose.map((chat) => chat.openwebui)))) {
+    for (const file of named("by-project/no-project", splitForImport(loose.map((chat) => chat.openwebui)))) {
       zip.file(file.name, file.content);
     }
   }
   for (const [id, members] of projects) {
-    const base = `por-project/${slug(members[0].item.projectName ?? id)}-${id.slice(-8)}`;
+    const base = `by-project/${slug(members[0].item.projectName ?? id)}-${id.slice(-8)}`;
     for (const file of named(base, splitForImport(members.map((chat) => chat.openwebui)))) {
       zip.file(file.name, file.content);
     }
@@ -87,7 +87,7 @@ export async function buildZip(options: {
     const { id, name } = chat.item;
     zip.file(`chats/${slug(name)}-${id}.json`, JSON.stringify([chat.openwebui], null, 2));
     zip.file(`cursor-original/${id}.json`, JSON.stringify(chat.raw, null, 2));
-    for (const file of chat.files) zip.file(`artefactos/${id}/${safePath(file.path)}`, file.blob);
+    for (const file of chat.files) zip.file(`artifacts/${id}/${safePath(file.path)}`, file.blob);
   }
 
   zip.file(
