@@ -1,144 +1,243 @@
-import { CursorApiError, cursorFetch, paginateItems } from "@/lib/cursor-api";
-import { assertOpenWebUIChat, conversationToOpenWebUI } from "@/lib/openwebui";
-import type { ExportedChat, InventoryItem } from "@/lib/types";
+import { CursorApiError, type CursorClient } from "@/lib/cursor-client";
+import type { CursorOp } from "@/lib/cursor-ops";
+import { readAllPages } from "@/lib/inventory";
+import { toOpenWebUI } from "@/lib/openwebui";
+import { readRunSteps } from "@/lib/run-steps";
+import type {
+  ConversationMessage,
+  CursorAgent,
+  CursorArtifact,
+  CursorRun,
+  CursorUsage,
+  ExportedChat,
+  Gap,
+  InventoryItem,
+  RunSteps,
+} from "@/lib/types";
 
-type ConversationResponse = {
-  id?: string;
-  messages?: { id?: string; type?: string; text?: string }[];
+const FINISHED = new Set(["FINISHED", "ERROR", "CANCELLED", "EXPIRED"]);
+/** Answers that will not change by trying again. */
+const UNAVAILABLE = new Set([400, 403, 404, 409, 410]);
+
+export type ExportOptions = {
+  steps: boolean;
+  files: boolean;
+  /** Unarchive chats that refuse to be read, then archive them again. */
+  unarchive: boolean;
 };
 
-type RunDetail = {
-  id: string;
-  status?: string;
-  createdAt?: string;
-  updatedAt?: string;
-  result?: string;
-  durationMs?: number;
-  git?: unknown;
-};
+/** State shared by every chat of one export, to avoid calls known to fail. */
+export class ExportSession {
+  stepsExpiredBefore = 0;
+  usageUnavailable: string | null = null;
+  leftUnarchived: InventoryItem[] = [];
 
-async function optionalFetch<T>(path: string): Promise<{ data: T | null; error: string | null }> {
+  constructor(
+    readonly client: CursorClient,
+    readonly signal: AbortSignal,
+    readonly options: ExportOptions,
+  ) {}
+}
+
+type Conversation = { id: string; messages?: ConversationMessage[] };
+
+function rethrowIfStopping(error: unknown, session: ExportSession) {
+  if (session.signal.aborted) throw session.signal.reason;
+  if (error instanceof CursorApiError && error.fatal) throw error;
+}
+
+function describe(error: unknown): string {
+  if (error instanceof CursorApiError) return `${error.message} (${error.code})`;
+  return error instanceof Error ? error.message : "error desconocido";
+}
+
+function archiveOp(item: InventoryItem, archived: boolean): CursorOp {
+  const ownsProject = item.kind === "project-coordinator" && item.projectId === item.id;
+  return { op: "setArchived", id: item.id, target: ownsProject ? "project" : "agent", archived };
+}
+
+async function readUnarchived(item: InventoryItem, session: ExportSession): Promise<Conversation> {
+  const { client, signal } = session;
+  await client.json(archiveOp(item, false), signal);
   try {
-    return { data: await cursorFetch<T>(path), error: null };
+    return await client.json<Conversation>({ op: "conversation", id: item.id }, signal);
+  } finally {
+    // No abort signal: stopping the export must not leave the chat unarchived.
+    await client.json(archiveOp(item, true)).catch(() => session.leftUnarchived.push(item));
+  }
+}
+
+async function readConversation(item: InventoryItem, session: ExportSession) {
+  try {
+    const conversation = await session.client.json<Conversation>(
+      { op: "conversation", id: item.id },
+      session.signal,
+    );
+    return { conversation, error: null };
   } catch (error) {
-    return {
-      data: null,
-      error: error instanceof Error ? error.message : "error desconocido",
-    };
+    if (!(error instanceof CursorApiError) || !UNAVAILABLE.has(error.status)) throw error;
+    if (error.status === 409 && item.archived && session.options.unarchive) {
+      try {
+        return { conversation: await readUnarchived(item, session), error: null };
+      } catch (retryError) {
+        rethrowIfStopping(retryError, session);
+        return { conversation: null, error };
+      }
+    }
+    return { conversation: null, error };
   }
 }
 
-function footerFor(item: InventoryItem, detail: Record<string, unknown> | null): string {
-  const lines = [
-    "Exportado desde un Cloud Agent de Cursor.",
-    `ID: ${item.id}`,
-    `URL: ${item.url}`,
-  ];
-  if (item.projectName) lines.push(`Project: ${item.projectName}`);
-  if (item.repos.length) lines.push(`Repos: ${item.repos.join(", ")}`);
-  const repos = detail?.repos;
-  if (Array.isArray(repos) && repos.length && item.repos.length === 0) {
-    const urls = repos
-      .map((repo) => (repo && typeof repo === "object" && "url" in repo ? String(repo.url) : ""))
-      .filter(Boolean);
-    if (urls.length) lines.push(`Repos: ${urls.join(", ")}`);
-  }
-  return lines.join("\n");
-}
-
-export async function exportLiveChat(item: InventoryItem): Promise<ExportedChat> {
-  const detail = await optionalFetch<Record<string, unknown>>(`/v1/agents/${item.id}`);
-  const runs = await paginateItems<RunDetail>(`/v1/agents/${item.id}/runs`).catch(() => []);
-  const runDetails: RunDetail[] = [];
+async function readSteps(item: InventoryItem, runs: CursorRun[], session: ExportSession, gaps: Gap[]) {
+  const steps: Record<string, RunSteps> = {};
+  let expired = 0;
   for (const run of runs) {
-    const full = await optionalFetch<RunDetail>(`/v1/agents/${item.id}/runs/${run.id}`);
-    runDetails.push(full.data ?? run);
+    if (!FINISHED.has(run.status)) continue;
+    const endedAt = Date.parse(run.updatedAt);
+    if (endedAt <= session.stepsExpiredBefore) {
+      expired += 1;
+      continue;
+    }
+    try {
+      steps[run.id] = await session.client.request(
+        { op: "runStream", id: item.id, runId: run.id },
+        (response) => {
+          const retention = Number(response.headers.get("x-cursor-stream-retention-seconds"));
+          if (retention > 0) {
+            session.stepsExpiredBefore = Math.max(session.stepsExpiredBefore, Date.now() - retention * 1000);
+          }
+          return readRunSteps(response);
+        },
+        session.signal,
+      );
+      session.signal.throwIfAborted();
+      if (!steps[run.id].complete) gaps.push({ part: "pasos", reason: `${run.id}: la lectura se cortó antes del final.` });
+    } catch (error) {
+      rethrowIfStopping(error, session);
+      if (error instanceof CursorApiError && error.status === 410) {
+        session.stepsExpiredBefore = Math.max(session.stepsExpiredBefore, endedAt);
+        expired += 1;
+      } else {
+        gaps.push({ part: "pasos", reason: `${run.id}: ${describe(error)}` });
+      }
+    }
+  }
+  return { steps, expired };
+}
+
+async function readFiles(item: InventoryItem, artifacts: CursorArtifact[], session: ExportSession, gaps: Gap[]) {
+  const files: ExportedChat["files"] = [];
+  for (const artifact of artifacts) {
+    try {
+      const blob = await session.client.request(
+        { op: "artifactFile", id: item.id, path: artifact.path },
+        (response) => response.blob(),
+        session.signal,
+      );
+      files.push({ path: artifact.path, blob });
+    } catch (error) {
+      rethrowIfStopping(error, session);
+      gaps.push({ part: "artefactos", reason: `${artifact.path}: ${describe(error)}` });
+    }
+  }
+  return files;
+}
+
+export async function exportChat(item: InventoryItem, session: ExportSession): Promise<ExportedChat> {
+  const { client, signal, options } = session;
+  const gaps: Gap[] = [];
+
+  /** Reads something the chat can live without, and records why it is missing. */
+  const optional = async <T>(part: string, read: Promise<T>): Promise<T | null> => {
+    try {
+      return await read;
+    } catch (error) {
+      rethrowIfStopping(error, session);
+      gaps.push({ part, reason: describe(error) });
+      return null;
+    }
+  };
+
+  const readUsage = async () => {
+    if (session.usageUnavailable) {
+      gaps.push({ part: "uso de tokens", reason: session.usageUnavailable });
+      return null;
+    }
+    try {
+      return await client.json<CursorUsage>({ op: "usage", id: item.id }, signal);
+    } catch (error) {
+      if (error instanceof CursorApiError && error.code === "feature_unavailable") {
+        session.usageUnavailable = describe(error);
+      }
+      throw error;
+    }
+  };
+
+  const { conversation, error: conversationError } = await readConversation(item, session);
+  const [agent, runs, usage, artifactList] = await Promise.all([
+    optional("detalle", client.json<CursorAgent>({ op: "agent", id: item.id }, signal)),
+    optional("runs", readAllPages<CursorRun>(client, { op: "runs", id: item.id }, signal)),
+    optional("uso de tokens", readUsage()),
+    optional("artefactos", client.json<{ items?: CursorArtifact[] }>({ op: "artifacts", id: item.id }, signal)),
+  ]);
+
+  if (conversationError && !runs) throw conversationError;
+
+  if (conversationError && runs) {
+    for (const [index, run] of runs.entries()) {
+      if (run.result || !FINISHED.has(run.status)) continue;
+      const detail = await optional("runs", client.json<CursorRun>({ op: "run", id: item.id, runId: run.id }, signal));
+      if (detail) runs[index] = detail;
+    }
+  }
+  if (runs?.some((run) => !FINISHED.has(run.status))) {
+    gaps.push({ part: "conversación", reason: "El chat seguía trabajando al exportarlo; lo posterior no está incluido." });
   }
 
-  const usage = await optionalFetch<Record<string, unknown>>(`/v1/agents/${item.id}/usage`);
-  const artifacts = await optionalFetch<Record<string, unknown>>(`/v1/agents/${item.id}/artifacts`);
+  const artifacts = artifactList?.items ?? [];
+  const steps = options.steps && runs ? await readSteps(item, runs, session, gaps) : null;
+  const files = options.files ? await readFiles(item, artifacts, session, gaps) : [];
 
-  let conversation: ConversationResponse | null = null;
-  let conversationError: string | null = null;
-  try {
-    conversation = await cursorFetch<ConversationResponse>(`/v0/agents/${item.id}/conversation`);
-  } catch (error) {
-    conversationError =
-      error instanceof CursorApiError
-        ? `${error.status}${error.code ? ` ${error.code}` : ""}: ${error.message}`
-        : error instanceof Error
-          ? error.message
-          : "error desconocido";
-  }
+  const incompleteReason = conversationError
+    ? `Cursor no devolvió la conversación: ${describe(conversationError)}. Solo están las respuestas finales de cada run.`
+    : null;
 
-  const messages = conversation?.messages ?? [];
-  let incomplete = false;
-  let incompleteReason: string | null = null;
-  let reconstructed = messages;
-
-  if (messages.length === 0) {
-    incomplete = true;
-    const finals = runDetails
-      .filter((run) => typeof run.result === "string" && run.result.trim())
-      .reverse()
-      .map((run, index) => ({
-        id: `${item.id}-run-${index + 1}`,
-        type: "assistant_message",
-        text: run.result as string,
-      }));
-    reconstructed = finals;
-    incompleteReason = conversationError
-      ? `La conversación v0 no estuvo disponible (${conversationError}). Se reconstruyó solo con el texto final de cada run; faltan los prompts del usuario.`
-      : "La conversación v0 no devolvió mensajes. Se reconstruyó solo con el texto final de cada run; faltan los prompts del usuario.";
-  }
-
-  const model =
-    typeof detail.data?.originalModelName === "string"
-      ? detail.data.originalModelName
-      : typeof detail.data?.model === "string"
-        ? detail.data.model
-        : null;
-
-  const openwebui = conversationToOpenWebUI({
-    item: {
-      ...item,
-      repos:
-        item.repos.length > 0
-          ? item.repos
-          : Array.isArray(detail.data?.repos)
-            ? (detail.data?.repos as { url?: string }[])
-                .map((repo) => repo.url)
-                .filter((url): url is string => Boolean(url))
-            : [],
-    },
-    messages: reconstructed,
-    model,
-    footer: footerFor(item, detail.data),
+  const { chat, dates } = toOpenWebUI({
+    item,
+    messages: conversation ? (conversation.messages ?? []) : null,
+    runs: runs ?? [],
     incompleteReason,
+    details: {
+      agentId: item.id,
+      url: item.url,
+      kind: item.kind,
+      project: item.projectId ? { id: item.projectId, name: item.projectName } : null,
+      repos: agent?.repos ?? [],
+      branches: runs?.find((run) => run.git)?.git?.branches ?? [],
+      usage: usage?.totalUsage ?? null,
+      incompleteReason,
+    },
   });
 
-  const schemaError = assertOpenWebUIChat(openwebui[0]);
-  if (schemaError) {
-    throw new Error(`El chat ${item.id} no cumple el formato de OpenWebUI: ${schemaError}`);
-  }
-
   return {
-    id: item.id,
-    name: item.name,
-    incomplete,
-    incompleteReason,
-    openwebui,
-    cursor: {
+    item,
+    openwebui: chat,
+    raw: {
+      exportedAt: new Date().toISOString(),
       item,
-      agent: detail.data,
-      agentError: detail.error,
-      runs: runDetails,
-      usage: usage.data,
-      usageError: usage.error,
-      artifacts: artifacts.data,
-      artifactsError: artifacts.error,
+      agent,
       conversation,
-      conversationError,
+      runs,
+      usage,
+      artifacts,
+      steps: steps?.steps ?? null,
+      runsWithExpiredSteps: steps?.expired ?? null,
+      dates,
+      gaps,
     },
+    files,
+    incompleteReason,
+    blockedByArchive: conversationError?.status === 409 && item.archived,
+    gaps,
   };
 }

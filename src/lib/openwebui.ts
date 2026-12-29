@@ -1,129 +1,163 @@
-import type { InventoryItem, OpenWebUIChat, OpenWebUIMessage } from "@/lib/types";
+import type {
+  ConversationMessage,
+  CursorRun,
+  InventoryItem,
+  OpenWebUIChat,
+  OpenWebUIMessage,
+} from "@/lib/types";
 
-type ConversationMessage = {
-  id?: string;
-  type?: string;
-  text?: string;
-};
+const MODEL_ID = "cursor-cloud-agent";
+const MODEL_NAME = "Cursor Cloud Agent";
 
-function unixSeconds(iso: string | null | undefined): number | null {
-  if (!iso) return null;
-  const ms = Date.parse(iso);
+type Block = { role: "user" | "assistant"; texts: string[] };
+type Turn = { blocks: Block[]; run: CursorRun | null };
+
+export function unixSeconds(iso: string | null | undefined): number | null {
+  const ms = Date.parse(iso ?? "");
   return Number.isFinite(ms) ? Math.floor(ms / 1000) : null;
 }
 
-function tagify(value: string): string {
-  return value
-    .trim()
+/** One unpaired surrogate or NUL makes the database reject the whole import file. */
+function storable(text: string): string {
+  return text.toWellFormed().replaceAll("\u0000", "");
+}
+
+function tag(value: string): string {
+  return storable(value.normalize("NFC").slice(0, 60))
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "_")
-    .replace(/^_+|_+$/g, "")
-    .slice(0, 60);
+    .replace(/[^\p{L}\p{N}]+/gu, "_")
+    .replace(/^_+|_+$/g, "");
 }
 
-function roleFromType(type: string | undefined): "user" | "assistant" | null {
-  if (!type) return null;
-  if (type === "user_message" || type === "user") return "user";
-  if (type === "assistant_message" || type === "assistant") return "assistant";
-  return null;
+/**
+ * OpenWebUI expects one reply per prompt, while Cursor returns each progress
+ * note as its own message. Consecutive assistant messages become one reply.
+ */
+function toTurns(messages: ConversationMessage[]): Turn[] {
+  const turns: Turn[] = [];
+  for (const message of messages) {
+    const text = storable(message.text ?? "");
+    if (!text.trim()) continue;
+    if (message.type === "user_message") {
+      turns.push({ blocks: [{ role: "user", texts: [text] }], run: null });
+      continue;
+    }
+    if (message.type !== "assistant_message") continue;
+    if (turns.length === 0) turns.push({ blocks: [], run: null });
+    const { blocks } = turns[turns.length - 1];
+    const last = blocks[blocks.length - 1];
+    if (last?.role === "assistant") last.texts.push(text);
+    else blocks.push({ role: "assistant", texts: [text] });
+  }
+  return turns;
 }
 
-export function conversationToOpenWebUI(options: {
+/**
+ * Conversation messages carry no dates; runs do. When there is a run per
+ * prompt they pair up in order. Otherwise a run is matched by its final reply.
+ */
+function matchRuns(turns: Turn[], runs: CursorRun[]) {
+  const ordered = [...runs].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+  if (ordered.length === turns.length) {
+    turns.forEach((turn, index) => (turn.run = ordered[index]));
+    return;
+  }
+  let next = 0;
+  for (const turn of turns) {
+    const replies = new Set(
+      turn.blocks.flatMap((block) => (block.role === "assistant" ? block.texts.map((text) => text.trim()) : [])),
+    );
+    const match = ordered.findIndex(
+      (run, index) => index >= next && run.result !== undefined && replies.has(storable(run.result).trim()),
+    );
+    if (match === -1) continue;
+    turn.run = ordered[match];
+    next = match + 1;
+  }
+}
+
+/** Without the conversation, each run's final reply is all that is left. */
+function turnsFromRuns(runs: CursorRun[]): Turn[] {
+  return [...runs]
+    .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
+    .filter((run) => run.result?.trim())
+    .map((run) => ({ blocks: [{ role: "assistant", texts: [storable(run.result!)] }], run }));
+}
+
+function runEnd(run: CursorRun): number | null {
+  const start = Date.parse(run.createdAt);
+  if (run.durationMs !== undefined && Number.isFinite(start)) return Math.floor((start + run.durationMs) / 1000);
+  return unixSeconds(run.updatedAt);
+}
+
+export type Conversion = {
+  chat: OpenWebUIChat;
+  /** How many turns got real dates; the rest are only in the right order. */
+  dates: { exactTurns: number; totalTurns: number };
+};
+
+export function toOpenWebUI(options: {
   item: InventoryItem;
-  messages: ConversationMessage[];
-  model?: string | null;
-  footer?: string | null;
-  incompleteReason?: string | null;
-}): OpenWebUIChat[] {
-  const { item, messages, model, footer, incompleteReason } = options;
-  const created = unixSeconds(item.createdAt);
-  const updated = unixSeconds(item.updatedAt);
-  const usable = messages
-    .map((message, index) => {
-      const role = roleFromType(message.type);
-      const text = typeof message.text === "string" ? message.text.trim() : "";
-      if (!role || !text) return null;
-      return {
-        id: message.id?.trim() || `${item.id}-msg-${index + 1}`,
-        role,
-        text,
-      };
-    })
-    .filter((message): message is { id: string; role: "user" | "assistant"; text: string } => message !== null);
+  /** Null when Cursor did not return the conversation. */
+  messages: ConversationMessage[] | null;
+  runs: CursorRun[];
+  incompleteReason: string | null;
+  details: Record<string, unknown>;
+}): Conversion {
+  const { item, runs, incompleteReason, details } = options;
+  const turns = options.messages ? toTurns(options.messages) : turnsFromRuns(runs);
+  if (options.messages) matchRuns(turns, runs);
 
-  if (usable.length === 0) {
-    usable.push({
-      id: `${item.id}-missing`,
-      role: "assistant",
-      text:
-        incompleteReason ??
-        "No se pudo recuperar el texto de esta conversación desde la API de Cursor.",
-    });
-  }
+  const createdAt = unixSeconds(item.createdAt);
+  const messages: Record<string, OpenWebUIMessage> = {};
+  let previous: OpenWebUIMessage | null = null;
+  let clock = (createdAt ?? unixSeconds(runs.at(-1)?.createdAt) ?? Math.floor(Date.now() / 1000)) - 1;
 
-  if (footer) {
-    usable.push({
-      id: `${item.id}-export-note`,
-      role: "assistant",
-      text: footer,
-    });
-  }
-
-  const historyMessages: Record<string, OpenWebUIMessage> = {};
-  usable.forEach((message, index) => {
-    const previous = index > 0 ? usable[index - 1] : null;
-    const next = index < usable.length - 1 ? usable[index + 1] : null;
-    historyMessages[message.id] = {
-      id: message.id,
+  const append = (role: Block["role"], content: string, time: number | null) => {
+    // OpenWebUI rebuilds the message map by date, so dates must never tie or go back.
+    clock = Math.max(clock + 1, time ?? 0);
+    const message: OpenWebUIMessage = {
+      id: `${item.id}-${Object.keys(messages).length + 1}`,
       parentId: previous?.id ?? null,
-      childrenIds: next ? [next.id] : [],
-      role: message.role,
-      content: message.text,
-      timestamp: created ?? undefined,
-      model: message.role === "assistant" && model ? model : undefined,
-      done: message.role === "assistant" ? true : undefined,
+      childrenIds: [],
+      role,
+      content,
+      timestamp: clock,
+      ...(role === "assistant" ? { model: MODEL_ID, modelName: MODEL_NAME, modelIdx: 0, done: true } : {}),
     };
-  });
+    previous?.childrenIds.push(message.id);
+    messages[message.id] = message;
+    previous = message;
+  };
 
-  const tags = ["cursor", "cloud_agent", tagify(item.kind)];
-  if (item.projectName) tags.push(tagify(item.projectName));
-  if (item.archived) tags.push("archived");
+  for (const turn of turns) {
+    for (const block of turn.blocks) {
+      const time = turn.run && (block.role === "user" ? unixSeconds(turn.run.createdAt) : runEnd(turn.run));
+      append(block.role, block.texts.join("\n\n"), time);
+    }
+  }
+  if (turns.length === 0) {
+    append("assistant", `[Exportación] ${incompleteReason ?? "Este chat no tiene mensajes en Cursor."}`, null);
+  }
 
-  return [
-    {
+  const tags = ["cursor"];
+  if (item.projectName) tags.push(tag(item.projectName));
+  if (incompleteReason) tags.push("cursor_incompleto");
+
+  return {
+    chat: {
       chat: {
-        title: item.name || item.id,
-        models: model ? [model] : [],
-        history: {
-          currentId: usable[usable.length - 1].id,
-          messages: historyMessages,
-        },
+        title: storable(item.name),
+        models: [MODEL_ID],
+        history: { currentId: Object.keys(messages).at(-1)!, messages },
       },
-      meta: { tags: tags.filter(Boolean) },
+      meta: { tags: [...new Set(tags.filter(Boolean))], cursor: details },
       pinned: false,
       archived: item.archived,
       folder_id: null,
-      created_at: created,
-      updated_at: updated,
+      created_at: createdAt,
+      updated_at: unixSeconds(item.updatedAt) ?? createdAt,
     },
-  ];
-}
-
-export function assertOpenWebUIChat(chat: OpenWebUIChat): string | null {
-  const messages = chat.chat.history.messages;
-  const currentId = chat.chat.history.currentId;
-  if (!currentId || !messages[currentId]) {
-    return "currentId no apunta a un mensaje existente.";
-  }
-  for (const message of Object.values(messages)) {
-    if (message.parentId && !messages[message.parentId]) {
-      return `El mensaje ${message.id} apunta a un padre inexistente.`;
-    }
-    for (const childId of message.childrenIds) {
-      if (!messages[childId]) {
-        return `El mensaje ${message.id} apunta a un hijo inexistente.`;
-      }
-    }
-  }
-  return null;
+    dates: { exactTurns: turns.filter((turn) => turn.run).length, totalTurns: turns.length },
+  };
 }

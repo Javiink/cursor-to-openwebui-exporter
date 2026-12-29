@@ -1,39 +1,38 @@
-import { cursorFetch, paginateItems } from "@/lib/cursor-api";
-import type { ChatKind, InventoryItem, InventoryResult } from "@/lib/types";
+import { CursorApiError, type CursorClient } from "@/lib/cursor-client";
+import type { CursorOp } from "@/lib/cursor-ops";
+import type { ChatKind, CursorAgent, CursorProject, Inventory, InventoryItem } from "@/lib/types";
 
-type AgentListItem = {
-  id: string;
-  name?: string;
-  status?: string;
-  url?: string;
-  createdAt?: string;
-  updatedAt?: string;
-  repos?: { url?: string }[];
-};
+const PROJECT_AGENT_CAP = 1000;
 
-type AgentDetail = AgentListItem & {
-  autoCreatePR?: boolean;
-};
+type PagedOp = Extract<CursorOp, { cursor?: string }>;
 
-type ProjectListItem = {
-  id: string;
-  name?: string;
-  status?: string;
-  coordinatorAgentId?: string;
-  url?: string;
-  createdAt?: string;
-  updatedAt?: string;
-};
-
-function isArchived(status: string | undefined): boolean {
-  return (status ?? "").toUpperCase() === "ARCHIVED";
+/**
+ * Reads every page. Only a missing `nextCursor` ends the list: Cursor may send
+ * short or empty pages in the middle.
+ */
+export async function readAllPages<T>(
+  client: CursorClient,
+  op: PagedOp,
+  signal: AbortSignal,
+  onPage: (count: number) => void = () => {},
+): Promise<T[]> {
+  const items: T[] = [];
+  const seen = new Set<string>();
+  let cursor: string | undefined;
+  while (true) {
+    const page = await client.json<{ items?: T[]; nextCursor?: string | null }>({ ...op, cursor }, signal);
+    items.push(...(page.items ?? []));
+    onPage(items.length);
+    if (!page.nextCursor) return items;
+    if (seen.has(page.nextCursor)) {
+      throw new CursorApiError(0, "pagination_loop", "Cursor repitió una página y la lista quedó a medias.");
+    }
+    seen.add(page.nextCursor);
+    cursor = page.nextCursor;
+  }
 }
 
-function toItem(
-  agent: AgentListItem,
-  kind: ChatKind,
-  project: ProjectListItem | null,
-): InventoryItem {
+function toItem(agent: CursorAgent, kind: ChatKind, project: CursorProject | null): InventoryItem {
   return {
     id: agent.id,
     name: agent.name?.trim() || agent.id,
@@ -42,96 +41,72 @@ function toItem(
     url: agent.url ?? `https://cursor.com/agents/${agent.id}`,
     createdAt: agent.createdAt ?? null,
     updatedAt: agent.updatedAt ?? null,
-    archived: isArchived(agent.status),
+    archived: agent.status?.toUpperCase() === "ARCHIVED",
     projectId: project?.id ?? null,
-    projectName: project?.name?.trim() || project?.id || null,
-    repos: (agent.repos ?? []).map((repo) => repo.url).filter((url): url is string => Boolean(url)),
+    projectName: project ? project.name?.trim() || project.id : null,
   };
 }
 
-async function loadAgentDetail(id: string): Promise<AgentDetail | null> {
-  try {
-    return await cursorFetch<AgentDetail>(`/v1/agents/${id}`);
-  } catch {
-    return null;
-  }
+function reason(error: unknown): string {
+  return error instanceof Error ? error.message : "error desconocido";
 }
 
-export async function loadLiveInventory(): Promise<InventoryResult> {
+export async function loadInventory(
+  client: CursorClient,
+  signal: AbortSignal,
+  onProgress: (message: string) => void,
+): Promise<Inventory> {
   const warnings: string[] = [];
   const byId = new Map<string, InventoryItem>();
 
-  const agents = await paginateItems<AgentListItem>("/v1/agents?includeArchived=true");
-  for (const agent of agents) {
-    byId.set(agent.id, toItem(agent, "agent", null));
-  }
+  const agents = await readAllPages<CursorAgent>(client, { op: "agents" }, signal, (count) =>
+    onProgress(`${count} agentes encontrados`),
+  );
+  for (const agent of agents) byId.set(agent.id, toItem(agent, "agent", null));
 
-  let projects: ProjectListItem[] = [];
+  let projects: CursorProject[] = [];
   try {
-    projects = await paginateItems<ProjectListItem>("/v1/projects?includeArchived=true");
+    projects = await readAllPages<CursorProject>(client, { op: "projects" }, signal);
   } catch (error) {
-    warnings.push(
-      `No se pudieron listar los Projects: ${error instanceof Error ? error.message : "error desconocido"}`,
-    );
+    if (signal.aborted || (error instanceof CursorApiError && error.fatal)) throw error;
+    warnings.push(`No se pudieron listar los Projects: ${reason(error)}`);
   }
 
-  for (const project of projects) {
-    const coordinatorId = project.coordinatorAgentId || project.id;
-    const existing = byId.get(coordinatorId);
-    const detail = existing?.repos.length ? null : await loadAgentDetail(coordinatorId);
+  for (const [index, project] of projects.entries()) {
+    onProgress(`Revisando Project ${index + 1} de ${projects.length}`);
+    const coordinatorId = project.coordinatorAgentId ?? project.id;
+    const coordinator = byId.get(coordinatorId);
     byId.set(
       coordinatorId,
       toItem(
         {
           id: coordinatorId,
-          name: project.name || existing?.name || coordinatorId,
-          status: project.status || existing?.status,
-          url: project.url || existing?.url,
-          createdAt: project.createdAt || existing?.createdAt || undefined,
-          updatedAt: project.updatedAt || existing?.updatedAt || undefined,
-          repos: detail?.repos ?? existing?.repos.map((url) => ({ url })),
+          name: project.name ?? coordinator?.name,
+          status: coordinator?.status ?? project.status,
+          url: coordinator?.url ?? project.url,
+          createdAt: coordinator?.createdAt ?? project.createdAt,
+          updatedAt: coordinator?.updatedAt ?? project.updatedAt,
         },
         "project-coordinator",
         project,
       ),
     );
 
+    const label = project.name ?? project.id;
     try {
-      const workers = await paginateItems<AgentListItem>(`/v1/projects/${project.id}/agents`);
-      if (workers.length >= 1000) {
+      const workers = await readAllPages<CursorAgent>(client, { op: "projectAgents", id: project.id }, signal);
+      if (workers.length >= PROJECT_AGENT_CAP) {
         warnings.push(
-          `El Project ${project.name || project.id} devolvió 1.000 agentes. La API solo expone los 1.000 más recientes de tu coordinador.`,
+          `El Project ${label} llegó al tope de ${PROJECT_AGENT_CAP} agentes que Cursor asocia a un Project. Los más antiguos salen como agentes sueltos.`,
         );
       }
-      for (const worker of workers) {
-        const previous = byId.get(worker.id);
-        byId.set(
-          worker.id,
-          toItem(
-            {
-              ...worker,
-              name: worker.name || previous?.name,
-              repos: worker.repos ?? previous?.repos.map((url) => ({ url })),
-            },
-            "project-worker",
-            project,
-          ),
-        );
-      }
+      for (const worker of workers) byId.set(worker.id, toItem(worker, "project-worker", project));
     } catch (error) {
-      warnings.push(
-        `No se pudieron listar los agentes del Project ${project.name || project.id}: ${
-          error instanceof Error ? error.message : "error desconocido"
-        }`,
-      );
+      if (signal.aborted || (error instanceof CursorApiError && error.fatal)) throw error;
+      warnings.push(`No se pudieron listar los agentes del Project ${label}: ${reason(error)}`);
     }
   }
 
-  const items = [...byId.values()].sort((a, b) => {
-    const left = Date.parse(b.updatedAt || b.createdAt || "") || 0;
-    const right = Date.parse(a.updatedAt || a.createdAt || "") || 0;
-    return left - right;
-  });
-
-  return { source: "live", items, warnings };
+  const time = (item: InventoryItem) => Date.parse(item.updatedAt ?? item.createdAt ?? "") || 0;
+  return { items: [...byId.values()].sort((a, b) => time(b) - time(a)), warnings };
 }

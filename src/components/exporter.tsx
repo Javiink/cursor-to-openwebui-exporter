@@ -1,378 +1,530 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import JSZip from "jszip";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { RateLimitNotice } from "@/components/rate-limit-notice";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Progress } from "@/components/ui/progress";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import type { ExportEvent, ExportedChat, InventoryItem, InventoryResult } from "@/lib/types";
+import { buildZip, importFiles } from "@/lib/bundle";
+import { CursorApiError, CursorClient, type RateLimitWait } from "@/lib/cursor-client";
+import type { SessionInfo } from "@/lib/cursor-ops";
+import { ExportSession, exportChat } from "@/lib/export-chat";
+import { loadInventory } from "@/lib/inventory";
+import type { ExportedChat, Inventory, InventoryItem } from "@/lib/types";
 
-function kindLabel(kind: InventoryItem["kind"]): string {
-  if (kind === "project-coordinator") return "Project";
-  if (kind === "project-worker") return "Agente de Project";
-  return "Agente";
+const PARALLEL_CHATS = 4;
+
+const KIND_LABEL: Record<InventoryItem["kind"], string> = {
+  agent: "Agente",
+  "project-coordinator": "Project",
+  "project-worker": "Agente de Project",
+};
+
+type Failure = { id: string; name: string; message: string };
+
+function plural(count: number, one: string, many: string): string {
+  return `${count.toLocaleString("es")} ${count === 1 ? one : many}`;
 }
 
-function downloadBlob(filename: string, blob: Blob) {
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : "Error desconocido.";
+}
+
+function download(name: string, blob: Blob) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = filename;
+  link.download = name;
   link.click();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
 export function Exporter() {
-  const [inventory, setInventory] = useState<InventoryResult | null>(null);
-  const [selected, setSelected] = useState<Record<string, boolean>>({});
+  const [session, setSession] = useState<SessionInfo | null>(null);
+  const [inventory, setInventory] = useState<Inventory | null>(null);
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [query, setQuery] = useState("");
-  const [loadingInventory, setLoadingInventory] = useState(false);
-  const [exporting, setExporting] = useState(false);
+  const [phase, setPhase] = useState<"idle" | "loading" | "exporting" | "zipping">("idle");
+  const [loadingMessage, setLoadingMessage] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [progress, setProgress] = useState({ done: 0, total: 0, currentName: "" });
-  const [exported, setExported] = useState<ExportedChat[]>([]);
-  const [failures, setFailures] = useState<{ id: string; name: string; message: string }[]>([]);
-  const [summary, setSummary] = useState<string | null>(null);
+  const [wait, setWait] = useState<RateLimitWait | null>(null);
+  const [withSteps, setWithSteps] = useState(true);
+  const [withFiles, setWithFiles] = useState(false);
+  const [target, setTarget] = useState<InventoryItem[]>([]);
+  const [results, setResults] = useState<ReadonlyMap<string, ExportedChat>>(new Map());
+  const [failures, setFailures] = useState<ReadonlyMap<string, Failure>>(new Map());
+  const [leftUnarchived, setLeftUnarchived] = useState<InventoryItem[]>([]);
+
+  const abort = useRef<AbortController | null>(null);
+  const [client] = useState(() => new CursorClient(setWait));
+
+  const busy = phase !== "idle";
+  const chats = useMemo(() => [...results.values()], [results]);
+
+  useEffect(() => {
+    if (phase !== "exporting" && results.size === 0) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [phase, results]);
 
   const visible = useMemo(() => {
-    const items = inventory?.items ?? [];
     const needle = query.trim().toLowerCase();
+    const items = inventory?.items ?? [];
     if (!needle) return items;
     return items.filter((item) =>
-      [item.name, item.id, item.projectName, item.kind, ...item.repos]
-        .filter(Boolean)
-        .some((value) => String(value).toLowerCase().includes(needle)),
+      [item.name, item.id, item.projectName, KIND_LABEL[item.kind]].some((value) =>
+        value?.toLowerCase().includes(needle),
+      ),
     );
   }, [inventory, query]);
 
-  const selectedCount = Object.values(selected).filter(Boolean).length;
+  const pending = target.filter((item) => !results.has(item.id));
+  const incomplete = chats.filter((chat) => chat.incompleteReason);
+  const blocked = chats.filter((chat) => chat.blockedByArchive);
+  const withGaps = chats.filter((chat) => !chat.incompleteReason && chat.gaps.length > 0);
 
-  async function loadInventory() {
-    setLoadingInventory(true);
-    setError(null);
-    setSummary(null);
-    try {
-      const response = await fetch("/api/inventory", { method: "POST" });
-      const payload = (await response.json()) as InventoryResult & { error?: string };
-      if (!response.ok) {
-        throw new Error(payload.error || "No se pudo cargar el inventario.");
+  function select(items: InventoryItem[], on: boolean) {
+    setSelected((current) => {
+      const next = new Set(current);
+      for (const item of items) {
+        if (on) next.add(item.id);
+        else next.delete(item.id);
       }
-      setInventory(payload);
-      const next: Record<string, boolean> = {};
-      for (const item of payload.items) next[item.id] = true;
-      setSelected(next);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "No se pudo cargar el inventario.");
+      return next;
+    });
+  }
+
+  function resetExport() {
+    setTarget([]);
+    setResults(new Map());
+    setFailures(new Map());
+    setLeftUnarchived([]);
+  }
+
+  async function load() {
+    const controller = new AbortController();
+    abort.current = controller;
+    setPhase("loading");
+    setLoadingMessage("Conectando con Cursor");
+    setError(null);
+    try {
+      setSession(await client.json<SessionInfo>({ op: "session" }, controller.signal));
+      const next = await loadInventory(client, controller.signal, setLoadingMessage);
+      setInventory(next);
+      setSelected(new Set(next.items.map((item) => item.id)));
+      resetExport();
+    } catch (cause) {
+      if (!controller.signal.aborted) setError(messageOf(cause));
     } finally {
-      setLoadingInventory(false);
+      setPhase("idle");
     }
   }
 
-  async function exportSelected() {
-    if (!inventory) return;
-    const ids = inventory.items.filter((item) => selected[item.id]).map((item) => item.id);
-    if (ids.length === 0) {
-      setError("Selecciona al menos un chat.");
-      return;
-    }
-
-    setExporting(true);
+  async function run(items: InventoryItem[], unarchive = false) {
+    const controller = new AbortController();
+    abort.current = controller;
+    const exportSession = new ExportSession(client, controller.signal, {
+      steps: withSteps,
+      files: withFiles,
+      unarchive,
+    });
+    const queue = [...items];
+    setPhase("exporting");
     setError(null);
-    setExported([]);
-    setFailures([]);
-    setSummary(null);
-    setProgress({ done: 0, total: ids.length, currentName: "" });
+    setFailures((current) => {
+      const next = new Map(current);
+      for (const item of items) next.delete(item.id);
+      return next;
+    });
 
-    try {
-      const response = await fetch("/api/export", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ids }),
-      });
-      if (!response.ok || !response.body) {
-        throw new Error("La exportación no pudo empezar.");
-      }
-
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
-      const chats: ExportedChat[] = [];
-      const errors: { id: string; name: string; message: string }[] = [];
-
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split("\n");
-        buffer = lines.pop() ?? "";
-        for (const line of lines) {
-          if (!line.trim()) continue;
-          const event = JSON.parse(line) as ExportEvent;
-          if (event.type === "progress") {
-            setProgress({
-              done: event.done,
-              total: event.total,
-              currentName: event.currentName,
-            });
-          } else if (event.type === "chat") {
-            chats.push(event.chat);
-            setExported([...chats]);
-          } else if (event.type === "error") {
-            errors.push({ id: event.id, name: event.name, message: event.message });
-            setFailures([...errors]);
-          } else if (event.type === "done") {
-            setSummary(
-              `Exportados ${event.exported} chats. ${event.incomplete} incompletos. ${event.failed} fallidos.`,
-            );
+    const worker = async () => {
+      let item: InventoryItem | undefined;
+      while (!controller.signal.aborted && (item = queue.shift())) {
+        const { id, name } = item;
+        try {
+          const chat = await exportChat(item, exportSession);
+          setResults((current) => new Map(current).set(id, chat));
+        } catch (cause) {
+          if (controller.signal.aborted) return;
+          if (cause instanceof CursorApiError && cause.fatal) {
+            setError(cause.message);
+            controller.abort();
+            return;
           }
+          setFailures((current) => new Map(current).set(id, { id, name, message: messageOf(cause) }));
         }
       }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "La exportación falló.");
-    } finally {
-      setExporting(false);
+    };
+
+    await Promise.all(Array.from({ length: unarchive ? 1 : PARALLEL_CHATS }, worker));
+    if (exportSession.leftUnarchived.length > 0) {
+      setLeftUnarchived((current) => [...current, ...exportSession.leftUnarchived]);
     }
+    setPhase("idle");
   }
 
-  function downloadCombined() {
-    const payload = exported.flatMap((chat) => chat.openwebui);
-    downloadBlob(
-      "openwebui-import.json",
-      new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }),
-    );
+  function start() {
+    const items = (inventory?.items ?? []).filter((item) => selected.has(item.id));
+    resetExport();
+    setTarget(items);
+    void run(items);
   }
 
   async function downloadZip() {
-    const zip = new JSZip();
-    const combined = exported.flatMap((chat) => chat.openwebui);
-    zip.file("openwebui-import.json", JSON.stringify(combined, null, 2));
-    zip.file(
-      "manifest.json",
-      JSON.stringify(
-        {
-          exportedAt: new Date().toISOString(),
-          source: inventory?.source ?? "unknown",
-          chats: exported.map((chat) => ({
-            id: chat.id,
-            name: chat.name,
-            incomplete: chat.incomplete,
-            incompleteReason: chat.incompleteReason,
-          })),
-          failures,
-        },
-        null,
-        2,
-      ),
-    );
-    for (const chat of exported) {
-      zip.file(`chats/${chat.id}.openwebui.json`, JSON.stringify(chat.openwebui, null, 2));
-      zip.file(`raw/${chat.id}.cursor.json`, JSON.stringify(chat.cursor, null, 2));
+    setPhase("zipping");
+    setError(null);
+    try {
+      const blob = await buildZip({
+        chats,
+        failures: [...failures.values()],
+        warnings: inventory?.warnings ?? [],
+        sample: session?.mode === "sample",
+      });
+      download("cursor-chats-openwebui.zip", blob);
+    } catch (cause) {
+      setError(`No se pudo crear el ZIP: ${messageOf(cause)}`);
+    } finally {
+      setPhase("idle");
     }
-    const blob = await zip.generateAsync({ type: "blob" });
-    downloadBlob("cursor-chats-openwebui.zip", blob);
   }
 
-  const percent = progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : 0;
+  function downloadImport() {
+    for (const file of importFiles(chats)) {
+      download(file.name, new Blob([file.content], { type: "application/json" }));
+    }
+  }
+
+  const processed = results.size + failures.size;
+  const percent = target.length > 0 ? Math.min(100, Math.round((processed / target.length) * 100)) : 0;
 
   return (
-    <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 py-8 sm:px-6">
-      <header className="flex flex-col gap-3">
-        <p className="text-sm font-medium text-muted-foreground">Cursor → OpenWebUI</p>
-        <h1 className="font-heading text-3xl tracking-tight sm:text-4xl">Exportar chats de Cloud Agents</h1>
-        <p className="max-w-3xl text-muted-foreground">
-          Lista tus agentes y Projects, descarga cada conversación y genera JSON listo para
-          Import Chats en OpenWebUI. Cada chat sale también como archivo propio, junto al JSON
-          crudo de Cursor.
+    <main className="mx-auto flex w-full max-w-4xl flex-col gap-6 px-4 py-8 sm:px-6">
+      <header className="flex flex-col gap-2">
+        <h1 className="text-3xl font-semibold tracking-tight text-balance">
+          Exportar chats de Cursor a OpenWebUI
+        </h1>
+        <p className="max-w-2xl text-muted-foreground">
+          Reúne tus Cloud Agents y Projects, incluidos los archivados, y los guarda en JSON listo para
+          importar.
         </p>
       </header>
 
-      {inventory?.source === "sample" ? (
+      {session?.mode === "sample" ? (
         <Alert>
-          <AlertTitle>Modo de ejemplo</AlertTitle>
+          <AlertTitle>Chats de ejemplo</AlertTitle>
           <AlertDescription>
-            Esta instancia todavía no tiene `CLOUD_AGENTS_API_KEY`. Puedes recorrer la interfaz
-            con chats de muestra. Cuando la clave esté configurada, el inventario y la
-            exportación usarán tu cuenta.
+            Aquí no está configurada la clave API de Cursor, así que estos chats son inventados.
           </AlertDescription>
         </Alert>
       ) : null}
 
       {error ? (
         <Alert variant="destructive">
-          <AlertTitle>No se pudo completar la acción</AlertTitle>
+          <AlertTitle>No se pudo completar</AlertTitle>
           <AlertDescription>{error}</AlertDescription>
         </Alert>
       ) : null}
 
       <Card>
         <CardHeader>
-          <CardTitle>1. Inventario</CardTitle>
+          <CardTitle>1. Elige los chats</CardTitle>
           <CardDescription>
-            Incluye agentes archivados, coordinadores de Projects y los agentes que esos
-            coordinadores lanzaron.
+            {session?.account
+              ? `Cuenta de Cursor: ${session.account}`
+              : "Agentes sueltos, coordinadores de Projects y los agentes que lanzaron."}
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
           <div className="flex flex-col gap-3 sm:flex-row">
-            <Button onClick={loadInventory} disabled={loadingInventory || exporting}>
-              {loadingInventory ? "Cargando inventario…" : "Cargar chats"}
+            <Button onClick={load} disabled={busy} variant={inventory ? "outline" : "default"}>
+              {phase === "loading" ? "Cargando…" : inventory ? "Volver a cargar" : "Cargar chats"}
             </Button>
-            <Input
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="Buscar por nombre, id, Project o repositorio"
-              disabled={!inventory}
-            />
+            {phase === "loading" ? (
+              <Button variant="ghost" onClick={() => abort.current?.abort()}>
+                Cancelar
+              </Button>
+            ) : null}
+            {inventory ? (
+              <Input
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Buscar por nombre, id o Project"
+                aria-label="Buscar chats"
+              />
+            ) : null}
           </div>
 
-          {inventory?.warnings.length ? (
-            <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
-              {inventory.warnings.map((warning) => (
-                <li key={warning}>{warning}</li>
-              ))}
-            </ul>
-          ) : null}
-
-          {!inventory && !loadingInventory ? (
-            <p className="text-sm text-muted-foreground">
-              Todavía no hay inventario. Pulsa Cargar chats para empezar.
+          {phase === "loading" ? (
+            <p role="status" className="text-sm text-muted-foreground">
+              {loadingMessage}
             </p>
+          ) : null}
+          {phase === "loading" && wait ? <RateLimitNotice wait={wait} /> : null}
+
+          {inventory && inventory.warnings.length > 0 ? (
+            <Alert>
+              <AlertTitle>La lista puede estar incompleta</AlertTitle>
+              <AlertDescription>
+                <ul className="list-disc pl-4">
+                  {inventory.warnings.map((warning) => (
+                    <li key={warning}>{warning}</li>
+                  ))}
+                </ul>
+              </AlertDescription>
+            </Alert>
           ) : null}
 
           {inventory && inventory.items.length === 0 ? (
             <p className="text-sm text-muted-foreground">
-              No hay chats visibles para esta clave. Comprueba que la clave pertenece a la
-              cuenta correcta y que tiene acceso a Cloud Agents.
+              Esta clave no ve ningún chat. Comprueba que es una clave de usuario de la cuenta correcta.
             </p>
           ) : null}
 
           {inventory && inventory.items.length > 0 ? (
             <>
-              <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-                <span>{inventory.items.length} chats</span>
-                <span>·</span>
-                <span>{selectedCount} seleccionados</span>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => {
-                    const next = { ...selected };
-                    for (const item of visible) next[item.id] = true;
-                    setSelected(next);
-                  }}
-                >
-                  Seleccionar visibles
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
+                <span className="tabular-nums">
+                  {plural(selected.size, "seleccionado", "seleccionados")} de{" "}
+                  {inventory.items.length.toLocaleString("es")}
+                </span>
+                <Button variant="ghost" size="sm" disabled={busy} onClick={() => select(visible, true)}>
+                  Marcar {query ? "resultados" : "todos"}
                 </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => {
-                    const next = { ...selected };
-                    for (const item of visible) next[item.id] = false;
-                    setSelected(next);
-                  }}
-                >
-                  Quitar visibles
+                <Button variant="ghost" size="sm" disabled={busy} onClick={() => select(visible, false)}>
+                  Desmarcar {query ? "resultados" : "todos"}
                 </Button>
               </div>
-              <ScrollArea className="h-[28rem] rounded-lg border">
-                <ul className="divide-y">
-                  {visible.map((item) => (
-                    <li key={item.id} className="flex items-start gap-3 px-3 py-3">
-                      <Checkbox
-                        checked={Boolean(selected[item.id])}
-                        onCheckedChange={(checked) =>
-                          setSelected((current) => ({ ...current, [item.id]: Boolean(checked) }))
-                        }
-                        aria-label={`Seleccionar ${item.name}`}
-                      />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <p className="truncate font-medium">{item.name}</p>
-                          <Badge variant="secondary">{kindLabel(item.kind)}</Badge>
-                          {item.archived ? <Badge variant="outline">Archivado</Badge> : null}
+              <ScrollArea className="h-96 rounded-lg border">
+                {visible.length === 0 ? (
+                  <p className="p-4 text-sm text-muted-foreground">Ningún chat coincide con la búsqueda.</p>
+                ) : (
+                  <ul className="divide-y">
+                    {visible.map((item) => (
+                      <li
+                        key={item.id}
+                        className="flex items-start gap-3 px-3 py-3 [contain-intrinsic-size:auto_4rem] [content-visibility:auto]"
+                      >
+                        <Checkbox
+                          className="mt-1"
+                          checked={selected.has(item.id)}
+                          disabled={busy}
+                          onCheckedChange={(checked) => select([item], checked)}
+                          aria-label={`Seleccionar ${item.name}`}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex min-w-0 flex-wrap items-center gap-2">
+                            <p className="max-w-full truncate font-medium">{item.name}</p>
+                            <Badge variant="secondary">{KIND_LABEL[item.kind]}</Badge>
+                            {item.archived ? <Badge variant="outline">Archivado</Badge> : null}
+                          </div>
+                          <p className="truncate text-xs text-muted-foreground">
+                            {item.kind === "project-worker" ? `${item.projectName} · ` : ""}
+                            {item.id}
+                          </p>
                         </div>
-                        <p className="truncate text-xs text-muted-foreground">
-                          {item.projectName ? `${item.projectName} · ` : ""}
-                          {item.id}
-                        </p>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </ScrollArea>
             </>
           ) : null}
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>2. Exportación</CardTitle>
-          <CardDescription>
-            Cada chat se convierte al formato estándar de OpenWebUI: un array con `chat.history`
-            y el árbol de mensajes.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-4">
-          <Button onClick={exportSelected} disabled={!inventory || exporting || selectedCount === 0}>
-            {exporting ? "Exportando…" : `Exportar ${selectedCount || ""} chats`.trim()}
-          </Button>
-
-          {exporting || progress.total > 0 ? (
-            <div className="space-y-2">
-              <Progress value={percent} />
-              <p className="text-sm text-muted-foreground">
-                {progress.done}/{progress.total}
-                {progress.currentName ? ` · ${progress.currentName}` : ""}
-              </p>
+      {inventory && inventory.items.length > 0 ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>2. Exporta</CardTitle>
+            <CardDescription>
+              Mantén esta pestaña abierta. Si Cursor pide esperar, la exportación espera y sigue sola.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-4">
+            <div className="flex flex-col gap-3">
+              <div className="flex items-start gap-3">
+                <Checkbox
+                  id="with-steps"
+                  className="mt-0.5"
+                  checked={withSteps}
+                  disabled={busy}
+                  onCheckedChange={setWithSteps}
+                />
+                <Label htmlFor="with-steps" className="flex-col items-start gap-1">
+                  Guardar herramientas y razonamiento
+                  <span className="font-normal text-muted-foreground">
+                    Solo de los chats recientes, porque Cursor borra esos datos al poco tiempo. Van en el
+                    JSON original, no en OpenWebUI.
+                  </span>
+                </Label>
+              </div>
+              <div className="flex items-start gap-3">
+                <Checkbox
+                  id="with-files"
+                  className="mt-0.5"
+                  checked={withFiles}
+                  disabled={busy}
+                  onCheckedChange={setWithFiles}
+                />
+                <Label htmlFor="with-files" className="flex-col items-start gap-1">
+                  Descargar también los artefactos
+                  <span className="font-normal text-muted-foreground">
+                    Capturas, vídeos y otros archivos de cada chat. El ZIP puede ocupar mucho.
+                  </span>
+                </Label>
+              </div>
             </div>
-          ) : null}
 
-          {summary ? <p className="text-sm">{summary}</p> : null}
+            <div className="flex flex-wrap gap-3">
+              {phase === "exporting" ? (
+                <Button variant="outline" onClick={() => abort.current?.abort()}>
+                  Detener
+                </Button>
+              ) : pending.length > 0 ? (
+                <>
+                  <Button disabled={busy} onClick={() => void run(pending)}>
+                    {failures.size === pending.length ? "Reintentar" : "Continuar con"}{" "}
+                    {plural(pending.length, "chat", "chats")}
+                  </Button>
+                  <Button variant="ghost" disabled={busy || selected.size === 0} onClick={start}>
+                    Empezar de nuevo
+                  </Button>
+                </>
+              ) : (
+                <Button
+                  disabled={busy || selected.size === 0}
+                  variant={results.size > 0 ? "outline" : "default"}
+                  onClick={start}
+                >
+                  {results.size > 0 ? "Volver a exportar" : "Exportar"} {plural(selected.size, "chat", "chats")}
+                </Button>
+              )}
+            </div>
 
-          {exported.length === 0 && !exporting ? (
-            <p className="text-sm text-muted-foreground">
-              Cuando termine la exportación podrás descargar el JSON combinado o un ZIP con un
-              archivo por chat.
-            </p>
-          ) : null}
+            {target.length > 0 ? (
+              <div className="flex flex-col gap-2">
+                <Progress value={percent} aria-label="Progreso de la exportación" />
+                <p role="status" className="text-sm text-muted-foreground tabular-nums">
+                  {plural(results.size, "exportado", "exportados")} de {target.length.toLocaleString("es")}
+                  {failures.size > 0 ? ` · ${plural(failures.size, "fallido", "fallidos")}` : ""}
+                  {incomplete.length > 0 ? ` · ${plural(incomplete.length, "incompleto", "incompletos")}` : ""}
+                </p>
+              </div>
+            ) : null}
+            {phase === "exporting" && wait ? <RateLimitNotice wait={wait} /> : null}
 
-          {exported.length > 0 ? (
+            {leftUnarchived.length > 0 ? (
+              <Alert variant="destructive">
+                <AlertTitle>Quedaron chats sin archivar</AlertTitle>
+                <AlertDescription>
+                  No se pudieron volver a archivar. Hazlo desde Cursor:{" "}
+                  {leftUnarchived.map((item) => item.name).join(", ")}.
+                </AlertDescription>
+              </Alert>
+            ) : null}
+
+            {!busy && blocked.length > 0 ? (
+              <Alert>
+                <AlertTitle>
+                  {plural(blocked.length, "chat archivado no se pudo leer", "chats archivados no se pudieron leer")}
+                </AlertTitle>
+                <AlertDescription className="flex flex-col items-start gap-3">
+                  <p>
+                    Cursor no entrega la conversación de estos chats mientras están archivados. La app puede
+                    desarchivarlos uno a uno, leerlos y volver a archivarlos. Es lo único que cambia algo en tu
+                    cuenta.
+                  </p>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() =>
+                      void run(
+                        blocked.map((chat) => chat.item),
+                        true,
+                      )
+                    }
+                  >
+                    Desarchivar, leer y volver a archivar
+                  </Button>
+                </AlertDescription>
+              </Alert>
+            ) : null}
+
+            {failures.size > 0 ? (
+              <details className="text-sm">
+                <summary className="cursor-pointer text-destructive">
+                  {plural(failures.size, "chat no se exportó", "chats no se exportaron")}
+                </summary>
+                <ul className="mt-2 flex flex-col gap-1">
+                  {[...failures.values()].map((failure) => (
+                    <li key={failure.id} className="break-words">
+                      <span className="font-medium">{failure.name}</span>: {failure.message}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            ) : null}
+            {incomplete.length > 0 ? (
+              <details className="text-sm">
+                <summary className="cursor-pointer">
+                  {plural(incomplete.length, "chat sin la conversación entera", "chats sin la conversación entera")}
+                </summary>
+                <ul className="mt-2 flex flex-col gap-1">
+                  {incomplete.map((chat) => (
+                    <li key={chat.item.id} className="break-words">
+                      <span className="font-medium">{chat.item.name}</span>: {chat.incompleteReason}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            ) : null}
+            {withGaps.length > 0 ? (
+              <p className="text-sm text-muted-foreground">
+                {plural(
+                  withGaps.length,
+                  "chat tiene la conversación entera, pero le falta algún dato adicional",
+                  "chats tienen la conversación entera, pero les falta algún dato adicional",
+                )}
+                . El detalle está en <code>manifest.json</code>.
+              </p>
+            ) : null}
+          </CardContent>
+        </Card>
+      ) : null}
+
+      {results.size > 0 && phase !== "exporting" ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>3. Descarga e importa</CardTitle>
+            <CardDescription>
+              En OpenWebUI: Ajustes, Controles de datos, Importar chats. Importa cada archivo una sola vez,
+              porque repetirlo duplica los chats.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-4">
             <div className="flex flex-col gap-3 sm:flex-row">
-              <Button onClick={downloadCombined}>Descargar openwebui-import.json</Button>
-              <Button variant="outline" onClick={downloadZip}>
-                Descargar ZIP por chat
+              <Button onClick={downloadZip} disabled={busy}>
+                {phase === "zipping" ? "Preparando ZIP…" : "Descargar todo (ZIP)"}
+              </Button>
+              <Button variant="outline" onClick={downloadImport} disabled={busy}>
+                Solo el JSON para importar
               </Button>
             </div>
-          ) : null}
-
-          {exported.some((chat) => chat.incomplete) ? (
-            <Alert>
-              <AlertTitle>Hay chats incompletos</AlertTitle>
-              <AlertDescription>
-                Algunos historiales no devolvieron la conversación completa. Esos archivos
-                quedan marcados en el manifiesto y no inventan los prompts que faltan.
-              </AlertDescription>
-            </Alert>
-          ) : null}
-
-          {failures.length > 0 ? (
-            <ul className="space-y-2 text-sm text-destructive">
-              {failures.map((failure) => (
-                <li key={failure.id}>
-                  {failure.name}: {failure.message}
-                </li>
-              ))}
-            </ul>
-          ) : null}
-        </CardContent>
-      </Card>
-    </div>
+            <p className="text-sm text-muted-foreground">
+              ¿Quieres cada Project en su carpeta? No importes el JSON general. Crea las carpetas en OpenWebUI,
+              arrastra encima de cada una su archivo de <code>por-project</code> e importa{" "}
+              <code>sin-project.json</code> de la forma normal.
+            </p>
+          </CardContent>
+        </Card>
+      ) : null}
+    </main>
   );
 }

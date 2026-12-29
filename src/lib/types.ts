@@ -11,14 +11,56 @@ export type InventoryItem = {
   archived: boolean;
   projectId: string | null;
   projectName: string | null;
-  repos: string[];
 };
 
-export type InventoryResult = {
-  source: "live" | "sample";
+export type Inventory = {
   items: InventoryItem[];
   warnings: string[];
 };
+
+export type CursorAgent = {
+  id: string;
+  name?: string;
+  status?: string;
+  url?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  repos?: { url?: string; startingRef?: string; prUrl?: string }[];
+};
+
+export type CursorProject = {
+  id: string;
+  name?: string;
+  status?: string;
+  coordinatorAgentId?: string;
+  url?: string;
+  createdAt?: string;
+  updatedAt?: string;
+};
+
+export type CursorRun = {
+  id: string;
+  status: string;
+  createdAt: string;
+  updatedAt: string;
+  durationMs?: number;
+  result?: string;
+  git?: { branches?: { repoUrl: string; branch?: string; prUrl?: string }[] };
+};
+
+export type CursorUsage = {
+  totalUsage?: Record<string, number>;
+  runs?: { id: string; usage: Record<string, number> }[];
+};
+
+export type CursorArtifact = { path: string; sizeBytes: number; updatedAt: string };
+
+export type ConversationMessage = { id?: string; type?: string; text?: string };
+
+export type RunSteps = { complete: boolean; events: Record<string, unknown>[] };
+
+/** A piece of a chat that Cursor did not return, and why. */
+export type Gap = { part: string; reason: string };
 
 export type OpenWebUIMessage = {
   id: string;
@@ -26,8 +68,10 @@ export type OpenWebUIMessage = {
   childrenIds: string[];
   role: "user" | "assistant";
   content: string;
-  timestamp?: number;
+  timestamp: number;
   model?: string;
+  modelName?: string;
+  modelIdx?: number;
   done?: boolean;
 };
 
@@ -42,6 +86,7 @@ export type OpenWebUIChat = {
   };
   meta: {
     tags: string[];
+    cursor: Record<string, unknown>;
   };
   pinned: boolean;
   archived: boolean;
@@ -51,16 +96,13 @@ export type OpenWebUIChat = {
 };
 
 export type ExportedChat = {
-  id: string;
-  name: string;
-  incomplete: boolean;
+  item: InventoryItem;
+  openwebui: OpenWebUIChat;
+  raw: Record<string, unknown>;
+  files: { path: string; blob: Blob }[];
+  /** Set when the full conversation is missing. */
   incompleteReason: string | null;
-  openwebui: OpenWebUIChat[];
-  cursor: Record<string, unknown>;
+  /** Cursor refused the conversation because the chat is archived. */
+  blockedByArchive: boolean;
+  gaps: Gap[];
 };
-
-export type ExportEvent =
-  | { type: "progress"; done: number; total: number; currentId: string; currentName: string }
-  | { type: "chat"; chat: ExportedChat }
-  | { type: "error"; id: string; name: string; message: string }
-  | { type: "done"; exported: number; failed: number; incomplete: number };
