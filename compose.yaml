@@ -3,6 +3,10 @@ services:
     build: .
     ports:
       - "127.0.0.1:43147:3000"
+    env_file:
+      - path: .env
+        required: false
     environment:
+      # Command line and the shell win over .env. Empty means sample chats.
       CLOUD_AGENTS_API_KEY: ${CLOUD_AGENTS_API_KEY:-}
     restart: unless-stopped

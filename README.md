@@ -31,7 +31,7 @@ OpenWebUI import reads only the chat JSON. That JSON contains the conversation t
 ## How to use it
 
 1. Start the app (see [Local development](#local-development)) or open it wherever you published it.
-2. Set the key as `CLOUD_AGENTS_API_KEY` in the server environment. Without that variable, the app uses sample chats and does not call Cursor.
+2. Put the key in `.env`, or pass `CLOUD_AGENTS_API_KEY` on the command line. Without a key, the app uses sample chats and does not call Cursor. See [API key](#api-key).
 3. Click **Load chats**. You can search by name, id, or Project, and select or clear the visible chats.
 4. Choose the export options:
    - **Save tools and reasoning**: on by default. Available only for recent chats. It takes space in the ZIP and does not appear in OpenWebUI.
@@ -103,6 +103,20 @@ The key never leaves the server. Someone using the app with a configured key can
 
 Requests that change something and arrive from another site are rejected.
 
+## API key
+
+The key is `CLOUD_AGENTS_API_KEY`. It is read only on the server. Copy the example file and put your Cursor user key in it:
+
+```bash
+cp .env.example .env
+```
+
+`.env` stays on your machine. It is gitignored, and the Docker build does not copy it into the image.
+
+A value on the command line overrides `.env`. Use that when you want a different key for one run, or when you do not want a file.
+
+Next.js, Compose, and `docker run --env-file .env` all read that file. Without a key, the app uses sample chats.
+
 ## Docker
 
 The image runs the production server. It listens on port 3000 inside the container. Compose publishes it only on `127.0.0.1:43147`.
@@ -111,19 +125,25 @@ The image runs the production server. It listens on port 3000 inside the contain
 docker compose up --build
 ```
 
-Open `http://127.0.0.1:43147`. Without a key, the container serves sample chats.
+Open `http://127.0.0.1:43147`. Compose reads `.env` when that file exists. Without a key, the container serves sample chats.
 
-To export a real account, pass the key when the container starts. Do not put it in the image or in a committed file.
+To override the file for one run:
 
 ```bash
 CLOUD_AGENTS_API_KEY=your_key docker compose up --build
 ```
 
-Or without Compose:
+Without Compose:
 
 ```bash
 docker build -t chat-export .
-docker run --rm -p 127.0.0.1:43147:3000 -e CLOUD_AGENTS_API_KEY chat-export
+docker run --rm -p 127.0.0.1:43147:3000 --env-file .env chat-export
+```
+
+Or pass the key on the command line:
+
+```bash
+docker run --rm -p 127.0.0.1:43147:3000 -e CLOUD_AGENTS_API_KEY=your_key chat-export
 ```
 
 A container started this way has no sign-in check: `CURSOR_APP_ID` is unset, so the app treats the caller as the local development viewer. Anyone who can open the port can use the key. Keep the published port on `127.0.0.1`, as Compose does, unless something in front of the container already restricts who can reach it.
@@ -135,9 +155,9 @@ npm install
 npm run dev -- --hostname 127.0.0.1 --port 43147
 ```
 
-Open `http://127.0.0.1:43147`. Without `CLOUD_AGENTS_API_KEY`, you will see sample chats.
+Open `http://127.0.0.1:43147`. Next.js reads `.env` on its own. Without a key, you will see sample chats.
 
-To use your account, set the variable in the process environment before starting. Do not write it into a file in the repository.
+To override `.env` for one run:
 
 ```bash
 CLOUD_AGENTS_API_KEY=your_key npm run dev -- --hostname 127.0.0.1 --port 43147

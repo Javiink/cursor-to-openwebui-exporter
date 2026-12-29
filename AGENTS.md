@@ -46,13 +46,29 @@ npm run dev -- --hostname 127.0.0.1 --port 43147
 
 ## API key
 
-The key is read only on the server, from `CLOUD_AGENTS_API_KEY`. Never put it in the image, in a committed file, in client code, or in a variable whose name starts with `NEXT_PUBLIC_`. Never ask a person to paste the key into chat.
+The key is read only on the server, from `CLOUD_AGENTS_API_KEY`. Put it in `.env`, copied from `.env.example`. Never commit `.env`, never copy it into the image, never put the key in client code, and never use a name that starts with `NEXT_PUBLIC_`. Never ask a person to paste the key into chat.
 
-Pass it when the process starts:
+`.env`:
 
 ```bash
+cp .env.example .env
+```
+
+A value on the command line overrides `.env`. Compose reads `.env` and also accepts the override:
+
+```bash
+docker compose up --build
 CLOUD_AGENTS_API_KEY=your_key docker compose up --build
 ```
+
+Without Compose:
+
+```bash
+docker run --rm -p 127.0.0.1:43147:3000 --env-file .env chat-export
+docker run --rm -p 127.0.0.1:43147:3000 -e CLOUD_AGENTS_API_KEY=your_key chat-export
+```
+
+`npm run dev` and `npm start` read `.env` through Next.js. The same command-line override works there.
 
 The key must be a Cursor user key. Team and service keys cannot read that person's chats.
 
