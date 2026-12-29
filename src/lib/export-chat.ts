@@ -58,12 +58,19 @@ function archiveOp(item: InventoryItem, archived: boolean): CursorOp {
 
 async function readUnarchived(item: InventoryItem, session: ExportSession): Promise<Conversation> {
   const { client, signal } = session;
-  await client.json(archiveOp(item, false), signal);
+  let mayBeUnarchived = true;
   try {
+    // Neither archive call takes the abort signal: stopping the export must not
+    // leave the chat unarchived.
+    await client.json(archiveOp(item, false)).catch((error) => {
+      mayBeUnarchived = !(error instanceof CursorApiError && UNAVAILABLE.has(error.status));
+      throw error;
+    });
     return await client.json<Conversation>({ op: "conversation", id: item.id }, signal);
   } finally {
-    // No abort signal: stopping the export must not leave the chat unarchived.
-    await client.json(archiveOp(item, true)).catch(() => session.leftUnarchived.push(item));
+    if (mayBeUnarchived) {
+      await client.json(archiveOp(item, true)).catch(() => session.leftUnarchived.push(item));
+    }
   }
 }
 

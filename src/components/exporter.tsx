@@ -408,6 +408,7 @@ export function Exporter() {
               )}
             </div>
 
+            {phase === "exporting" && wait ? <RateLimitNotice wait={wait} /> : null}
             {target.length > 0 ? (
               <div className="flex flex-col gap-2">
                 <Progress value={percent} aria-label="Progreso de la exportación" />
@@ -418,7 +419,6 @@ export function Exporter() {
                 </p>
               </div>
             ) : null}
-            {phase === "exporting" && wait ? <RateLimitNotice wait={wait} /> : null}
 
             {leftUnarchived.length > 0 ? (
               <Alert variant="destructive">
